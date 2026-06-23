@@ -1,26 +1,16 @@
 r"""
 Car-news spider: RSS discovery -> article fetch -> trafilatura extraction.
-
-Drop this file into: D:\carnews-scraper\carnews\carnews\spiders\carnews_rss.py
-Install the extractor first:  py -m pip install trafilatura
-
-Run:
-    py -m scrapy crawl carnews_rss -O articles.json
-
-Add/remove feeds in the FEEDS list. The spider never hand-writes CSS
-selectors per site -- trafilatura extracts title/date/text generically,
-so one spider covers every publisher.
 """
 
 import json
+import os
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import scrapy
 import trafilatura
 
-# Starter feed set -- swap in whatever publishers you care about.
-FEEDS = [
+DEFAULT_FEEDS = [
     "https://www.motor1.com/rss/news/all/",
     "https://www.carscoops.com/feed/",
     "https://www.autoblog.com/rss.xml",
@@ -28,15 +18,27 @@ FEEDS = [
 ]
 
 
+def load_feeds():
+    raw_feeds = os.environ.get("CARNEWS_FEEDS_JSON")
+    if not raw_feeds:
+        return DEFAULT_FEEDS
+
+    try:
+        feeds = json.loads(raw_feeds)
+    except json.JSONDecodeError:
+        return DEFAULT_FEEDS
+
+    cleaned = [feed.strip() for feed in feeds if isinstance(feed, str) and feed.strip()]
+    return cleaned or DEFAULT_FEEDS
+
+
 class CarNewsRssSpider(scrapy.Spider):
     name = "carnews_rss"
 
     custom_settings = {
-        # Be polite; raise these later when you add proxies.
         "DOWNLOAD_DELAY": 1.0,
         "CONCURRENT_REQUESTS_PER_DOMAIN": 2,
         "ROBOTSTXT_OBEY": True,
-        # A real UA avoids some trivial blocks.
         "USER_AGENT": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -45,15 +47,15 @@ class CarNewsRssSpider(scrapy.Spider):
         "RETRY_TIMES": 2,
     }
 
-    start_urls = FEEDS
+    def start_requests(self):
+        for feed in load_feeds():
+            yield scrapy.Request(feed, callback=self.parse_feed)
 
     def parse(self, response):
         return self.parse_feed(response)
 
     def parse_feed(self, response):
-        """Parse RSS/Atom XML and follow each article link."""
         response.selector.remove_namespaces()
-        # RSS uses <item><link>text</link>, Atom uses <entry><link href="">
         links = response.xpath("//item/link/text()").getall()
         links += response.xpath("//entry/link/@href").getall()
 
@@ -69,7 +71,6 @@ class CarNewsRssSpider(scrapy.Spider):
                 )
 
     def parse_article(self, response):
-        """Extract clean text + metadata with trafilatura (no per-site selectors)."""
         extracted = trafilatura.extract(
             response.text,
             url=response.url,
@@ -83,7 +84,7 @@ class CarNewsRssSpider(scrapy.Spider):
 
         doc = json.loads(extracted)
         text = (doc.get("text") or "").strip()
-        if len(text) < 300:  # skip stubs/galleries/redirect shells
+        if len(text) < 300:
             return
 
         yield {
