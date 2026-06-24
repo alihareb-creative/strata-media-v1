@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import StatsOverview from './components/StatsOverview';
+import InsightsPanel from './components/InsightsPanel';
 import FeedsPage from './components/FeedsPage';
 import IntelligencePage from './components/IntelligencePage';
 import WorkflowPage from './components/WorkflowPage';
@@ -241,6 +242,8 @@ export default function App() {
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
           <StatsOverview stats={reportStats} crawlCount={crawlCount} />
         </motion.div>
+
+        <InsightsPanel />
       </main>
     </div>
   );
