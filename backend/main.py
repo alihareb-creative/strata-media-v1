@@ -31,6 +31,10 @@ from pipeline_runs import create_pipeline_run, list_pipeline_runs, update_pipeli
 BASE_DIR = Path(__file__).resolve().parent
 STORAGE_DIR = BASE_DIR.parent / "storage"
 
+# Deep-crawl size for spider-type feeds in the batch pipeline (env-overridable).
+SPIDER_FEED_DEPTH = int(os.environ.get("SPIDER_FEED_DEPTH", "2"))
+SPIDER_FEED_PAGES = int(os.environ.get("SPIDER_FEED_PAGES", "300"))
+
 
 def _load_text_asset(filename, fallback=""):
     path = STORAGE_DIR / filename
@@ -62,6 +66,55 @@ def _load_pipeline_stats(stats_file: Path):
         return {}
 
 
+def _run_spider_feeds(run_id: str) -> int:
+    """Deep-crawl every spider-type feed and save raw pages to `crawl_pages`.
+
+    Runs after the RSS pipeline. Spider feeds skip Scrapy/enrich entirely and
+    go through the same engine as Spider Mode, landing in the separate
+    crawl_pages table. Returns the total number of pages saved.
+    """
+    try:
+        records = config.load_source_records()
+    except Exception as exc:
+        print(f"Spider phase: could not load feeds: {exc}")
+        return 0
+
+    spider_feeds = [
+        r for r in records
+        if r.get("enabled", True)
+        and (r.get("source_type") or "").strip().lower() == "spider"
+        and (r.get("url") or "").strip()
+    ]
+    if not spider_feeds:
+        return 0
+
+    from spider import crawl_seed
+    from store import save_crawl_pages
+    from enrich import enrich_records
+
+    update_pipeline_run(
+        run_id,
+        status="running",
+        stage="spider",
+        message=f"Deep-crawling {len(spider_feeds)} spider source(s)...",
+    )
+
+    total_saved = 0
+    for feed in spider_feeds:
+        seed = feed["url"].strip()
+        try:
+            rows, _stats = asyncio.run(
+                crawl_seed(seed, SPIDER_FEED_DEPTH, SPIDER_FEED_PAGES)
+            )
+            rows = enrich_records(rows)  # DeepSeek-enrich each crawled article
+            saved = save_crawl_pages(rows)
+            total_saved += saved
+            print(f"  Spider {seed}: {len(rows)} article pages, {saved} saved.")
+        except Exception as exc:
+            print(f"  Spider {seed} failed: {exc}")
+    return total_saved
+
+
 def run_scraper_pipeline(run_id: str):
     """Scrape -> enrich -> save. enrich.py performs the Supabase upsert."""
     env = os.environ.copy()
@@ -89,6 +142,10 @@ def run_scraper_pipeline(run_id: str):
             print("2. Enriching + saving...")
             subprocess.run([sys.executable, "enrich.py"], cwd=BASE_DIR, check=True, env=env)
             stats = _load_pipeline_stats(stats_file)
+
+            print("3. Deep-crawling spider feeds...")
+            crawl_saved = _run_spider_feeds(run_id)
+
             update_pipeline_run(
                 run_id,
                 status="success",
@@ -97,6 +154,7 @@ def run_scraper_pipeline(run_id: str):
                 articles_scraped=int(stats.get("articles_scraped") or 0),
                 articles_cleaned=int(stats.get("articles_cleaned") or 0),
                 articles_saved=int(stats.get("articles_saved") or 0),
+                crawl_pages=crawl_saved,
                 finished_at=datetime.now(timezone.utc).isoformat(),
             )
             print("Pipeline complete!")

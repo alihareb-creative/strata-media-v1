@@ -77,6 +77,10 @@ class CarNewsRssSpider(scrapy.Spider):
         for record in load_source_records():
             if not record.get("enabled", True):
                 continue
+            # Spider-type feeds are deep-crawled by the spider engine in a
+            # separate pipeline phase (-> crawl_pages), not via RSS here.
+            if (record.get("source_type") or "").strip().lower() == "spider":
+                continue
             url = (record.get("url") or "").strip()
             if not url:
                 continue

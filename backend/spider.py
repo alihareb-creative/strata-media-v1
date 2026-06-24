@@ -20,6 +20,7 @@ import asyncio
 import importlib.util
 import os
 import re
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
@@ -129,6 +130,39 @@ async def deep_crawl_stream(seed, max_depth=2, max_pages=300):
     engine = _crawl4ai_stream if _has_crawl4ai() else _native_stream
     async for ev in engine(seed, max_depth, max_pages):
         yield ev
+
+
+async def crawl_seed(seed, max_depth=2, max_pages=300, crawl_id=None):
+    """Deep-crawl a seed and collect article pages as crawl_pages rows.
+
+    Non-streaming wrapper around deep_crawl_stream for the batch pipeline (the
+    normal scraper's spider-feed phase). Returns (rows, stats) where rows are
+    ready for store.save_crawl_pages and stats is the engine's final summary.
+    Only article nodes that carry extracted text are kept.
+    """
+    crawl_id = crawl_id or uuid.uuid4().hex
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    rows, stats = [], {}
+
+    async for ev in deep_crawl_stream(seed, max_depth, max_pages):
+        if ev.get("type") == "node":
+            text = ev.pop("_text", "")
+            if ev.get("is_article") and text:
+                rows.append({
+                    "crawl_id": crawl_id,
+                    "url": ev.get("url"),
+                    "source": ev.get("source"),
+                    "seed": seed,
+                    "title": ev.get("title"),
+                    "text": text,
+                    "words": ev.get("words"),
+                    "depth": ev.get("depth"),
+                    "fetched_at": fetched_at,
+                })
+        elif ev.get("type") == "done":
+            stats = ev.get("stats", {})
+
+    return rows, stats
 
 
 # --------------------------------------------------------------------------- #

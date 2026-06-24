@@ -116,6 +116,7 @@ export default function FeedsPage({
                 <option value="rss">RSS</option>
                 <option value="web">Web</option>
                 <option value="social">Social</option>
+                <option value="spider">Spider (deep crawl)</option>
               </select>
               <input
                 type="text"

@@ -79,6 +79,20 @@ create table if not exists public.crawl_pages (
     words       integer,
     depth       integer,
     fetched_at  timestamptz,
+    -- Enrichment (populated for spider-type feeds via the normal scraper;
+    -- null for raw Spider-Mode crawls).
+    summary         text,
+    sentiment       text,
+    relevance_score numeric,
+    category        text,
+    organizations   jsonb default '[]'::jsonb,
+    entities        jsonb default '[]'::jsonb,
+    topics          jsonb default '[]'::jsonb,
+    key_points      jsonb default '[]'::jsonb,
+    risks           jsonb default '[]'::jsonb,
+    opportunities   jsonb default '[]'::jsonb,
+    brands          jsonb default '[]'::jsonb,
+    car_models      jsonb default '[]'::jsonb,
     created_at  timestamptz default now()
 );
 

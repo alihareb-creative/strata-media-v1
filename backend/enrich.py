@@ -203,6 +203,23 @@ def enrich_article(article, api_key):
         return None
 
 
+def enrich_records(records):
+    """Enrich a list of article-like dicts and return new dicts with the
+    enrichment fields merged in. Used by the spider-feed phase (which doesn't
+    go through the file-based main()). Uses DeepSeek when a key is set, else
+    falls back to neutral defaults so rows still satisfy the schema.
+    """
+    enriched = []
+    for record in records:
+        if DEEPSEEK_API_KEY:
+            enrichment = enrich_article(record, DEEPSEEK_API_KEY) or dict(DEFAULT_ENRICHMENT)
+            time.sleep(0.5)
+        else:
+            enrichment = dict(DEFAULT_ENRICHMENT)
+        enriched.append({**record, **enrichment})
+    return enriched
+
+
 def write_output(articles):
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:

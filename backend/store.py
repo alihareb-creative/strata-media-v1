@@ -23,6 +23,10 @@ def _row(article):
 
 CRAWL_COLUMNS = (
     "crawl_id", "url", "source", "seed", "title", "text", "words", "depth", "fetched_at",
+    # Enrichment (populated for spider-type feeds; null for raw Spider-Mode saves).
+    "summary", "sentiment", "relevance_score", "category",
+    "organizations", "entities", "topics", "key_points", "risks", "opportunities",
+    "brands", "car_models",
 )
 
 
