@@ -36,7 +36,10 @@ import config  # noqa: F401  importing loads backend/.env into the environment
 from store import save_crawl_pages
 
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
-APIFY_ACTOR = os.environ.get("FB_APIFY_ACTOR", "")
+# Default to a keyword/hashtag posts-search actor. Swap via FB_APIFY_ACTOR for a
+# different shape, e.g. cleansyntax~facebook-profile-posts-scraper (profiles) or
+# apify~facebook-comments-scraper (a post's comments).
+APIFY_ACTOR = os.environ.get("FB_APIFY_ACTOR", "scraper_one~facebook-posts-search")
 QUERY_FIELD = os.environ.get("FB_QUERY_FIELD", "searchQueries")
 MAX_FIELD = os.environ.get("FB_MAX_FIELD", "maxItems")
 APIFY_BASE = "https://api.apify.com/v2"
