@@ -16,6 +16,10 @@ Every search type maps to X's native search operators, passed as `searchTerms`:
   link      ->  url:carscoops.com
 You can mix them on the CLI; each becomes its own search term.
 
+Two entry points: the FastAPI POST /api/x/search endpoint (main.py) and this
+module's CLI (run from backend/: `python x_source.py ...`). Credentials are
+read from backend/.env via config.py (same as the rest of the backend).
+
 Env:
   SUPABASE_URL, SUPABASE_SERVICE_KEY (or SUPABASE_KEY)   required (to save)
   APIFY_TOKEN                                            required (the scraper)
@@ -41,28 +45,8 @@ import time
 
 import requests
 
-
-def _load_dotenv():
-    """Load KEY=VALUE pairs from x/.env (if present) into the environment, so
-    secrets live in a gitignored file instead of being typed on the CLI."""
-    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-    if not os.path.exists(env_path):
-        return
-    try:
-        with open(env_path, encoding="utf-8") as f:
-            for raw in f:
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, val = line.split("=", 1)
-                key, val = key.strip(), val.strip().strip('"').strip("'")
-                if key and key not in os.environ:
-                    os.environ[key] = val
-    except Exception:
-        pass
-
-
-_load_dotenv()
+import config  # noqa: F401  importing loads backend/.env into the environment
+from store import save_crawl_pages
 
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 APIFY_ACTOR = os.environ.get(
@@ -251,32 +235,6 @@ def tweet_to_row(item, crawl_id, fetched_at):
     }
 
 
-def upsert(rows):
-    supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    supabase_key = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_KEY", "")
-    if not supabase_url or not supabase_key:
-        print("Supabase creds not set — skipping save.")
-        return 0
-    headers = {
-        "apikey": supabase_key,
-        "Authorization": f"Bearer {supabase_key}",
-        "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates",
-    }
-    sent = 0
-    for i in range(0, len(rows), 50):
-        batch = rows[i:i + 50]
-        resp = requests.post(
-            f"{supabase_url}/rest/v1/crawl_pages?on_conflict=url",
-            headers=headers, data=json.dumps(batch), timeout=30,
-        )
-        if resp.ok:
-            sent += len(batch)
-        else:
-            print(f"  upsert error {resp.status_code}: {resp.text[:120]}")
-    return sent
-
-
 def search_x(queries=None, hashtags=None, accounts=None, urls=None,
              max_items=DEFAULT_MAX_ITEMS, sort=DEFAULT_SORT, lang=DEFAULT_LANG,
              since="", until="", save=True):
@@ -303,7 +261,7 @@ def search_x(queries=None, hashtags=None, accounts=None, urls=None,
 
     print(f"Mapped {len(rows)} tweets to crawl_pages rows")
     if save and rows:
-        saved = upsert(rows)
+        saved = save_crawl_pages(rows)
         print(f"Upserted {saved} rows to crawl_pages")
     return rows
 

@@ -279,6 +279,57 @@ def trigger_scrape(background_tasks: BackgroundTasks):
     }
 
 
+def _as_terms(value):
+    """Accept a list or a comma/newline-separated string -> list of terms."""
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else str(value).replace("\n", ",").split(",")
+    return [str(s).strip() for s in items if str(s).strip()]
+
+
+@app.post("/api/x/search")
+def x_search(payload: dict):
+    """Search X (Twitter) via Apify and upsert matching tweets into crawl_pages.
+
+    Body: {queries, hashtags, accounts, urls} (each a string or list),
+    plus optional max_items, sort ("Latest"/"Top"), save (bool).
+    Runs synchronously — the search takes ~30s+, so the UI should show a spinner.
+    """
+    payload = payload or {}
+    queries = _as_terms(payload.get("queries") or payload.get("query"))
+    hashtags = _as_terms(payload.get("hashtags") or payload.get("hashtag"))
+    accounts = _as_terms(payload.get("accounts") or payload.get("account"))
+    urls = _as_terms(payload.get("urls") or payload.get("url"))
+    if not (queries or hashtags or accounts or urls):
+        return {"error": "Provide at least one keyword, hashtag, account, or link."}
+
+    try:
+        max_items = max(1, min(int(payload.get("max_items") or 50), 500))
+    except Exception:
+        max_items = 50
+    sort = "Top" if str(payload.get("sort", "")).lower() == "top" else "Latest"
+    save = bool(payload.get("save", True))
+
+    try:
+        import x_source
+        rows = x_source.search_x(
+            queries=queries, hashtags=hashtags, accounts=accounts, urls=urls,
+            max_items=max_items, sort=sort, save=save,
+        )
+    except Exception as e:
+        return {"error": f"X search failed: {e}"}
+
+    return {
+        "count": len(rows),
+        "saved": save,
+        "tweets": [
+            {"url": r["url"], "source": r["source"], "title": r["title"],
+             "text": r["text"][:400], "words": r["words"]}
+            for r in rows[:60]
+        ],
+    }
+
+
 @app.get("/api/spider/stream")
 async def spider_stream(seed: str, depth: int = 2, pages: int = 300, save: int = 0):
     """Server-Sent Events: live deep crawl for the Spider Mode page."""
