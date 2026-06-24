@@ -4,6 +4,7 @@ dashboard/.env
 dashboard/.env.local
 dashboard/.env.development
 dashboard/.env.production.local
+x/.env
 
 # Python
 __pycache__/
