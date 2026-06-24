@@ -200,7 +200,7 @@ export default function SpiderPage() {
               <small>Crawled in this run</small>
             </div>
             <div className="spider-stat-card green">
-              <span>Articles</span>
+              <span>Pages</span>
               <strong>{fmt(stats.articles)}</strong>
               <small>Article pages detected</small>
             </div>
@@ -314,7 +314,7 @@ export default function SpiderPage() {
               </div>
               <div className="stat-box green">
                 <div className="num">{fmt(stats.articles)}</div>
-                <div className="lbl">Articles</div>
+                <div className="lbl">Pages</div>
               </div>
               <div className="stat-box blue">
                 <div className="num">{fmt(stats.words)}</div>
