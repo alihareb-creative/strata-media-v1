@@ -8,6 +8,7 @@ import WorkflowPage from './components/WorkflowPage';
 import PipelineRunsPage from './components/PipelineRunsPage';
 import SpiderPage from './components/SpiderPage';
 import XSearchPage from './components/XSearchPage';
+import FBSearchPage from './components/FBSearchPage';
 import BrandSentimentPage from './components/BrandSentimentPage';
 import ArticlesPage from './components/ArticlesPage';
 import { RefreshCw, MessageSquare, GitMerge, Rss, Newspaper } from 'lucide-react';
@@ -295,6 +296,14 @@ export default function App() {
         element={(
           <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
             <XSearchPage />
+          </RouteShell>
+        )}
+      />
+      <Route
+        path="/fb-search"
+        element={(
+          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
+            <FBSearchPage />
           </RouteShell>
         )}
       />

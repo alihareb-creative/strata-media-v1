@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, GitMerge, Bug, BarChart3, MessageSquare, Rss, Play, Newspaper, Database, Search } from 'lucide-react';
+import { LayoutDashboard, GitMerge, Bug, BarChart3, MessageSquare, Rss, Play, Newspaper, Database, Search, MessageCircle } from 'lucide-react';
 import { NavLink, Link } from 'react-router-dom';
 
 export default function Sidebar({
@@ -42,6 +42,9 @@ export default function Sidebar({
         </NavLink>
         <NavLink to="/x-search" className="btn-secondary" style={navStyle}>
           <Search size={18} /> X Search
+        </NavLink>
+        <NavLink to="/fb-search" className="btn-secondary" style={navStyle}>
+          <MessageCircle size={18} /> Facebook Search
         </NavLink>
         <NavLink to="/sentiment" className="btn-secondary" style={navStyle}>
           <BarChart3 size={18} /> Brand Sentiment

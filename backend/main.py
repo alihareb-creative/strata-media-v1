@@ -334,6 +334,51 @@ def x_search(payload: dict):
     }
 
 
+@app.post("/api/fb/search")
+def fb_search(payload: dict):
+    """Search Facebook via Apify and upsert matching posts into crawl_pages.
+
+    Body: {queries, hashtags, accounts, links} (each a string or list),
+    plus optional max_items, save (bool), enrich (bool). Runs synchronously.
+    """
+    payload = payload or {}
+    queries = _as_terms(payload.get("queries") or payload.get("query"))
+    hashtags = _as_terms(payload.get("hashtags") or payload.get("hashtag"))
+    accounts = _as_terms(payload.get("accounts") or payload.get("account"))
+    links = _as_terms(payload.get("links") or payload.get("link"))
+    if not (queries or hashtags or accounts or links):
+        return {"error": "Provide at least one keyword, hashtag, page, or link."}
+
+    try:
+        max_items = max(1, min(int(payload.get("max_items") or 50), 500))
+    except Exception:
+        max_items = 50
+    save = bool(payload.get("save", True))
+    enrich = bool(payload.get("enrich", True))
+
+    try:
+        import fb_source
+        rows = fb_source.search_fb(
+            queries=queries, hashtags=hashtags, accounts=accounts, links=links,
+            max_items=max_items, save=save, enrich=enrich,
+        )
+    except Exception as e:
+        return {"error": f"Facebook search failed: {e}"}
+
+    return {
+        "count": len(rows),
+        "saved": save,
+        "enriched": enrich,
+        "posts": [
+            {"url": r["url"], "source": r["source"], "title": r["title"],
+             "text": r["text"][:400], "words": r["words"],
+             "sentiment": r.get("sentiment"), "category": r.get("category"),
+             "summary": r.get("summary")}
+            for r in rows[:60]
+        ],
+    }
+
+
 @app.get("/api/spider/stream")
 async def spider_stream(seed: str, depth: int = 2, pages: int = 300, save: int = 0):
     """Server-Sent Events: live deep crawl for the Spider Mode page."""
