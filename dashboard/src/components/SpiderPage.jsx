@@ -199,11 +199,6 @@ export default function SpiderPage() {
               <strong>{fmt(stats.pages)}</strong>
               <small>Crawled in this run</small>
             </div>
-            <div className="spider-stat-card green">
-              <span>Pages</span>
-              <strong>{fmt(stats.articles)}</strong>
-              <small>Article pages detected</small>
-            </div>
             <div className="spider-stat-card blue">
               <span>Words</span>
               <strong>{fmt(stats.words)}</strong>
@@ -311,10 +306,6 @@ export default function SpiderPage() {
               <div className="stat-box accent">
                 <div className="num">{fmt(stats.pages)}</div>
                 <div className="lbl">Pages Crawled</div>
-              </div>
-              <div className="stat-box green">
-                <div className="num">{fmt(stats.articles)}</div>
-                <div className="lbl">Pages</div>
               </div>
               <div className="stat-box blue">
                 <div className="num">{fmt(stats.words)}</div>
