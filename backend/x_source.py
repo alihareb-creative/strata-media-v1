@@ -237,8 +237,8 @@ def tweet_to_row(item, crawl_id, fetched_at):
 
 def search_x(queries=None, hashtags=None, accounts=None, urls=None,
              max_items=DEFAULT_MAX_ITEMS, sort=DEFAULT_SORT, lang=DEFAULT_LANG,
-             since="", until="", save=True):
-    """Search X and (optionally) save tweets to crawl_pages. Returns rows."""
+             since="", until="", save=True, enrich=True):
+    """Search X and (optionally) enrich + save tweets to crawl_pages. Returns rows."""
     terms = build_search_terms(
         queries or [], hashtags or [], accounts or [], urls or []
     )
@@ -260,6 +260,14 @@ def search_x(queries=None, hashtags=None, accounts=None, urls=None,
             rows.append(row)
 
     print(f"Mapped {len(rows)} tweets to crawl_pages rows")
+
+    if enrich and rows:
+        # Same DeepSeek path as the spider-feed phase; fills the crawl_pages
+        # enrichment columns (sentiment/summary/category/...).
+        from enrich import enrich_records
+        print(f"Enriching {len(rows)} tweets with DeepSeek...")
+        rows = enrich_records(rows)
+
     if save and rows:
         saved = save_crawl_pages(rows)
         print(f"Upserted {saved} rows to crawl_pages")
@@ -278,6 +286,7 @@ def _parse_args():
     p.add_argument("--since", default="", help="start date YYYY-MM-DD")
     p.add_argument("--until", default="", help="end date YYYY-MM-DD")
     p.add_argument("--no-save", action="store_true", help="print results, don't write to Supabase")
+    p.add_argument("--no-enrich", action="store_true", help="skip DeepSeek enrichment")
     return p.parse_args()
 
 
@@ -292,7 +301,8 @@ def main():
     rows = search_x(
         queries=queries, hashtags=hashtags, accounts=accounts, urls=urls,
         max_items=args.max, sort=args.sort, lang=args.lang,
-        since=args.since, until=args.until, save=not args.no_save,
+        since=args.since, until=args.until,
+        save=not args.no_save, enrich=not args.no_enrich,
     )
     if args.no_save:
         for r in rows[:20]:

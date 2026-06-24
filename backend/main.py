@@ -309,12 +309,13 @@ def x_search(payload: dict):
         max_items = 50
     sort = "Top" if str(payload.get("sort", "")).lower() == "top" else "Latest"
     save = bool(payload.get("save", True))
+    enrich = bool(payload.get("enrich", True))
 
     try:
         import x_source
         rows = x_source.search_x(
             queries=queries, hashtags=hashtags, accounts=accounts, urls=urls,
-            max_items=max_items, sort=sort, save=save,
+            max_items=max_items, sort=sort, save=save, enrich=enrich,
         )
     except Exception as e:
         return {"error": f"X search failed: {e}"}
@@ -322,9 +323,12 @@ def x_search(payload: dict):
     return {
         "count": len(rows),
         "saved": save,
+        "enriched": enrich,
         "tweets": [
             {"url": r["url"], "source": r["source"], "title": r["title"],
-             "text": r["text"][:400], "words": r["words"]}
+             "text": r["text"][:400], "words": r["words"],
+             "sentiment": r.get("sentiment"), "category": r.get("category"),
+             "summary": r.get("summary")}
             for r in rows[:60]
         ],
     }

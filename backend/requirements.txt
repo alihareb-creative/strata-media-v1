@@ -1,5 +1,9 @@
 scrapy>=2.11
 trafilatura>=1.9
+# lxml 5.2+ moved lxml.html.clean out; justext (via trafilatura) still imports it.
+# Keep lxml on 5.x (crawl4ai needs ~=5.3) and use the matching html-clean release.
+lxml~=5.3
+lxml_html_clean<0.4
 requests>=2.31
 supabase>=2.4
 fastapi>=0.110

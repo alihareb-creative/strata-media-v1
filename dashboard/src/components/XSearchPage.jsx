@@ -10,6 +10,7 @@ export default function XSearchPage() {
   const [maxItems, setMaxItems] = useState(50);
   const [sort, setSort] = useState('Latest');
   const [save, setSave] = useState(true);
+  const [enrich, setEnrich] = useState(true);
 
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -34,6 +35,7 @@ export default function XSearchPage() {
           max_items: Number(maxItems) || 50,
           sort,
           save,
+          enrich,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -103,6 +105,11 @@ export default function XSearchPage() {
                      onChange={(e) => setSave(e.target.checked)} />
               Save to crawl_pages
             </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', color: 'var(--text-dark)', paddingBottom: 10 }}>
+              <input type="checkbox" checked={enrich} disabled={running}
+                     onChange={(e) => setEnrich(e.target.checked)} />
+              Enrich with AI
+            </label>
             <button className="btn-primary" onClick={run} disabled={!hasInput || running}
                     style={{ marginLeft: 'auto', minWidth: 150, opacity: !hasInput ? 0.6 : 1 }}>
               {running ? <><Loader size={18} className="spin" /> Searching…</> : <><Search size={18} /> Search X</>}
@@ -111,7 +118,8 @@ export default function XSearchPage() {
 
           {running && (
             <div style={{ fontSize: '0.82rem', color: 'var(--text-light)' }}>
-              Running the scraper — this usually takes ~30–60s. Hang tight.
+              Running the scraper{enrich ? ' + AI enrichment' : ''} — this takes
+              {enrich ? ' ~1–2 min' : ' ~30–60s'} for a typical run. Hang tight.
             </div>
           )}
           {error && <div className="spider-error">{error}</div>}
@@ -135,8 +143,14 @@ export default function XSearchPage() {
                   className="glass-card"
                   style={{ padding: '12px 16px' }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 4 }}>
-                    <strong style={{ fontSize: '0.85rem', color: '#1d9bf0' }}>{t.source}</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 4, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.85rem', color: '#1d9bf0' }}>{t.source}</strong>
+                      {t.sentiment && (
+                        <span className={`badge ${String(t.sentiment).toLowerCase()}`}>{t.sentiment}</span>
+                      )}
+                      {t.category && <span className="badge category">{t.category}</span>}
+                    </div>
                     <a href={t.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-light)', display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.78rem' }}>
                       open <ExternalLink size={12} />
                     </a>
