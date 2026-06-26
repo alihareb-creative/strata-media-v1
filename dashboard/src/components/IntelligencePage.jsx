@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
+import { useEvents } from '../EventContext';
 import '../styles/Intelligence.css';
 import { Send, Bot, User, X, FileText, ChevronRight, Filter } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -7,6 +8,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 export default function IntelligencePage() {
+  const { currentEventId } = useEvents();
   const [articles, setArticles] = useState([]);
   const [filteredArticles, setFilteredArticles] = useState([]);
 
@@ -33,10 +35,13 @@ export default function IntelligencePage() {
   useEffect(() => {
     async function fetchData() {
       try {
-        const [arts, crawl] = await Promise.all([
-          supabase.from('articles').select('*').order('published', { ascending: false }),
-          supabase.from('crawl_pages').select('url,source,title,text').order('created_at', { ascending: false }).limit(400),
-        ]);
+        let artsQuery = supabase.from('articles').select('*').order('published', { ascending: false });
+        let crawlQuery = supabase.from('crawl_pages').select('url,source,title,text').order('created_at', { ascending: false }).limit(400);
+        if (currentEventId) {
+          artsQuery = artsQuery.eq('event_id', currentEventId);
+          crawlQuery = crawlQuery.eq('event_id', currentEventId);
+        }
+        const [arts, crawl] = await Promise.all([artsQuery, crawlQuery]);
 
         const curated = (arts.data || []).map((a) => ({ ...a, origin: 'curated' }));
         const crawled = (crawl.data || []).map((c) => ({
@@ -62,7 +67,7 @@ export default function IntelligencePage() {
       }
     }
     fetchData();
-  }, []);
+  }, [currentEventId]);
 
   // Filter logic
   useEffect(() => {
@@ -107,6 +112,7 @@ export default function IntelligencePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question,
+          event_id: currentEventId || null,
           total: filteredArticles.length,
           articles: filteredArticles.map((a) => ({
             source: a.source,

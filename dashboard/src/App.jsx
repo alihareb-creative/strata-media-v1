@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import StatsOverview from './components/StatsOverview';
 import InsightsPanel from './components/InsightsPanel';
@@ -7,14 +7,14 @@ import FeedsPage from './components/FeedsPage';
 import IntelligencePage from './components/IntelligencePage';
 import WorkflowPage from './components/WorkflowPage';
 import PipelineRunsPage from './components/PipelineRunsPage';
-import SpiderPage from './components/SpiderPage';
-import XSearchPage from './components/XSearchPage';
-import FBSearchPage from './components/FBSearchPage';
 import BrandSentimentPage from './components/BrandSentimentPage';
+import EventsManagerPage from './components/EventsManagerPage';
+import CreateEventWizard from './components/CreateEventWizard';
 import ArticlesPage from './components/ArticlesPage';
 import { RefreshCw, MessageSquare, GitMerge, Rss, Newspaper } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { supabase } from './supabaseClient';
+import { useEvents } from './EventContext';
 
 function RouteShell({ children, backTo, backLabel, backStyle }) {
   return (
@@ -29,9 +29,30 @@ function RouteShell({ children, backTo, backLabel, backStyle }) {
   );
 }
 
+// Syncs the :eventId from the URL into EventContext so the whole app scopes to it.
+function EventLayout() {
+  const { eventId } = useParams();
+  const { currentEventId, selectEvent } = useEvents();
+
+  useEffect(() => {
+    if (eventId && String(eventId) !== String(currentEventId)) {
+      selectEvent(eventId);
+    }
+  }, [eventId, currentEventId, selectEvent]);
+
+  return <Outlet />;
+}
+
+// Old flat routes (/workflow, /dashboard, ...) redirect into the current event.
+function LegacyRedirect({ page }) {
+  const { currentEventId } = useEvents();
+  return <Navigate to={currentEventId ? `/e/${currentEventId}/${page}` : '/events'} replace />;
+}
+
 export default function App() {
   const location = useLocation();
   const pathname = location.pathname;
+  const { currentEventId } = useEvents();
 
   const [reportStats, setReportStats] = useState({ total: 0, positive: 0, negative: 0, neutral: 0 });
   const [workflowArticles, setWorkflowArticles] = useState([]);
@@ -53,9 +74,11 @@ export default function App() {
 
   const loadCrawlCount = async () => {
     try {
-      const { count } = await supabase
+      let query = supabase
         .from('crawl_pages')
         .select('*', { count: 'exact', head: true });
+      if (currentEventId) query = query.eq('event_id', currentEventId);
+      const { count } = await query;
       setCrawlCount(count ?? 0);
     } catch {
       setCrawlCount(0);
@@ -65,7 +88,7 @@ export default function App() {
   const refreshFeeds = async () => {
     setIsLoadingFeeds(true);
     try {
-      const res = await fetch('/api/feeds');
+      const res = await fetch(`/api/feeds${currentEventId ? `?event_id=${currentEventId}` : ''}`);
       if (!res.ok) return;
       const data = await res.json();
       setFeeds(Array.isArray(data?.feeds) ? data.feeds : []);
@@ -80,7 +103,7 @@ export default function App() {
 
   const loadReportStats = async () => {
     try {
-      const res = await fetch('/api/articles/stats');
+      const res = await fetch(`/api/articles/stats${currentEventId ? `?event_id=${currentEventId}` : ''}`);
       if (!res.ok) throw new Error(`Stats request failed: ${res.status}`);
       const data = await res.json();
       setReportStats({
@@ -102,6 +125,7 @@ export default function App() {
         offset: '0',
         sort: 'published.desc',
       });
+      if (currentEventId) params.set('event_id', currentEventId);
       const res = await fetch(`/api/articles?${params.toString()}`);
       if (!res.ok) throw new Error(`Articles request failed: ${res.status}`);
       const data = await res.json();
@@ -113,10 +137,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    refreshFeeds();
-    loadCrawlCount();
     return () => stopPolling();
   }, []);
+
+  useEffect(() => {
+    refreshFeeds();
+    loadCrawlCount();
+  }, [currentEventId]);
 
   useEffect(() => {
     if (pathname === '/dashboard' || pathname === '/') {
@@ -126,13 +153,17 @@ export default function App() {
     if (pathname === '/workflow') {
       loadWorkflowArticles();
     }
-  }, [pathname]);
+  }, [pathname, currentEventId]);
 
   const runScraper = async () => {
     stopPolling();
     setIsScraping(true);
     try {
-      const res = await fetch('/scrape', { method: 'POST' });
+      const res = await fetch('/scrape', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_id: currentEventId || null }),
+      });
       if (!res.ok) throw new Error(`Scrape request failed: ${res.status}`);
       await res.json().catch(() => ({}));
 
@@ -158,12 +189,15 @@ export default function App() {
     textDecoration: 'none',
   };
 
+  // Build an event-scoped path for the currently selected event.
+  const ePath = (page) => (currentEventId ? `/e/${currentEventId}/${page}` : '/events');
+
   const createFeed = async (payload) => {
     try {
       const res = await fetch('/api/feeds', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, event_id: currentEventId || null }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.error) throw new Error(data?.error || `Failed to add feed (${res.status})`);
@@ -221,16 +255,16 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap' }}>
-            <Link to="/articles" className="btn-secondary" style={dashboardHeaderButtonStyle}>
+            <Link to={ePath('articles')} className="btn-secondary" style={dashboardHeaderButtonStyle}>
               <Newspaper size={16} /> Open Articles
             </Link>
-            <Link to="/feeds" className="btn-secondary" style={dashboardHeaderButtonStyle}>
+            <Link to={ePath('feeds')} className="btn-secondary" style={dashboardHeaderButtonStyle}>
               <Rss size={16} /> Manage Feeds
             </Link>
-            <Link to="/workflow" className="btn-secondary" style={dashboardHeaderButtonStyle}>
+            <Link to={ePath('workflow')} className="btn-secondary" style={dashboardHeaderButtonStyle}>
               <GitMerge size={16} /> Open Workflow Board
             </Link>
-            <Link to="/intelligence" className="btn-primary" style={dashboardHeaderButtonStyle}>
+            <Link to={ePath('intelligence')} className="btn-primary" style={dashboardHeaderButtonStyle}>
               <MessageSquare size={16} /> Open Intelligence Copilot
             </Link>
             <button className="btn-secondary" onClick={loadReportStats}>
@@ -251,7 +285,7 @@ export default function App() {
   const renderWorkflowRoute = () => (
     <div style={{ position: 'relative' }}>
       <div style={{ position: 'absolute', top: '20px', left: '20px', zIndex: 1000, display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-        <Link to="/dashboard" className="btn-secondary" style={{ background: 'white', textDecoration: 'none' }}>
+        <Link to={ePath('dashboard')} className="btn-secondary" style={{ background: 'white', textDecoration: 'none' }}>
           To Dashboard
         </Link>
       </div>
@@ -261,12 +295,13 @@ export default function App() {
         isScraping={isScraping}
         onRunScraper={runScraper}
         feeds={feedUrls}
+        sources={feeds}
       />
     </div>
   );
 
   const renderFeedsRoute = () => (
-    <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
+    <RouteShell backTo={ePath('dashboard')} backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
       <FeedsPage
         feeds={feeds}
         feedsSource={feedSource}
@@ -280,53 +315,31 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
-      <Route path="/dashboard" element={renderDashboardView()} />
-      <Route path="/articles" element={<RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><ArticlesPage /></RouteShell>} />
-      <Route path="/pipeline-runs" element={<RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><PipelineRunsPage /></RouteShell>} />
-      <Route path="/feeds" element={renderFeedsRoute()} />
-      <Route path="/workflow" element={renderWorkflowRoute()} />
-      <Route
-        path="/spider"
-        element={(
-          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <SpiderPage />
-          </RouteShell>
-        )}
-      />
-      <Route
-        path="/x-search"
-        element={(
-          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <XSearchPage />
-          </RouteShell>
-        )}
-      />
-      <Route
-        path="/fb-search"
-        element={(
-          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <FBSearchPage />
-          </RouteShell>
-        )}
-      />
-      <Route
-        path="/sentiment"
-        element={(
-          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <BrandSentimentPage />
-          </RouteShell>
-        )}
-      />
-      <Route
-        path="/intelligence"
-        element={(
-          <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <IntelligencePage />
-          </RouteShell>
-        )}
-      />
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/" element={<Navigate to="/events" replace />} />
+      <Route path="/events" element={<EventsManagerPage />} />
+      <Route path="/events/new" element={<CreateEventWizard />} />
+
+      <Route path="/e/:eventId" element={<EventLayout />}>
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="dashboard" element={renderDashboardView()} />
+        <Route path="articles" element={<RouteShell backTo={ePath('dashboard')} backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><ArticlesPage /></RouteShell>} />
+        <Route path="pipeline-runs" element={<RouteShell backTo={ePath('dashboard')} backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><PipelineRunsPage /></RouteShell>} />
+        <Route path="feeds" element={renderFeedsRoute()} />
+        <Route path="workflow" element={renderWorkflowRoute()} />
+        <Route path="sentiment" element={<RouteShell backTo={ePath('dashboard')} backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><BrandSentimentPage /></RouteShell>} />
+        <Route path="intelligence" element={<RouteShell backTo={ePath('dashboard')} backLabel="Back to Dashboard" backStyle={{ background: 'white' }}><IntelligencePage /></RouteShell>} />
+      </Route>
+
+      {/* Legacy flat paths -> redirect into the current event */}
+      <Route path="/dashboard" element={<LegacyRedirect page="dashboard" />} />
+      <Route path="/articles" element={<LegacyRedirect page="articles" />} />
+      <Route path="/pipeline-runs" element={<LegacyRedirect page="pipeline-runs" />} />
+      <Route path="/feeds" element={<LegacyRedirect page="feeds" />} />
+      <Route path="/workflow" element={<LegacyRedirect page="workflow" />} />
+      <Route path="/sentiment" element={<LegacyRedirect page="sentiment" />} />
+      <Route path="/intelligence" element={<LegacyRedirect page="intelligence" />} />
+
+      <Route path="*" element={<Navigate to="/events" replace />} />
     </Routes>
   );
 }

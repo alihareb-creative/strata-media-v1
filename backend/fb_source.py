@@ -195,7 +195,7 @@ def post_to_row(item, crawl_id, fetched_at):
 
 
 def search_fb(queries=None, hashtags=None, accounts=None, links=None,
-              max_items=DEFAULT_MAX_ITEMS, save=True, enrich=True):
+              max_items=DEFAULT_MAX_ITEMS, save=True, enrich=True, event_id=None):
     """Search Facebook and (optionally) enrich + save posts to crawl_pages."""
     terms = build_search_terms(
         queries or [], hashtags or [], accounts or [], links or []
@@ -225,7 +225,7 @@ def search_fb(queries=None, hashtags=None, accounts=None, links=None,
         rows = enrich_records(rows)
 
     if save and rows:
-        saved = save_crawl_pages(rows)
+        saved = save_crawl_pages(rows, event_id=event_id)
         print(f"Upserted {saved} rows to crawl_pages")
     return rows
 

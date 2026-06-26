@@ -25,8 +25,10 @@ from fastapi.responses import StreamingResponse
 
 import config
 from articles_store import get_article_stats, list_articles
-from feeds_store import bootstrap_feeds, create_feed, delete_feed, diagnose_feed_setup, update_feed
+from feeds_store import bootstrap_feeds, create_feed, delete_feed, diagnose_feed_setup, list_feeds, update_feed
 from pipeline_runs import create_pipeline_run, list_pipeline_runs, update_pipeline_run
+from events_store import create_event, get_event, list_events, update_event
+from events_ai import suggest_event
 
 BASE_DIR = Path(__file__).resolve().parent
 STORAGE_DIR = BASE_DIR.parent / "storage"
@@ -66,7 +68,7 @@ def _load_pipeline_stats(stats_file: Path):
         return {}
 
 
-def _run_spider_feeds(run_id: str) -> int:
+def _run_spider_feeds(run_id: str, event_id=None) -> int:
     """Deep-crawl every spider-type feed and save raw pages to `crawl_pages`.
 
     Runs after the RSS pipeline. Spider feeds skip Scrapy/enrich entirely and
@@ -107,7 +109,7 @@ def _run_spider_feeds(run_id: str) -> int:
                 crawl_seed(seed, SPIDER_FEED_DEPTH, SPIDER_FEED_PAGES)
             )
             rows = enrich_records(rows)  # DeepSeek-enrich each crawled article
-            saved = save_crawl_pages(rows)
+            saved = save_crawl_pages(rows, event_id=event_id)
             total_saved += saved
             print(f"  Spider {seed}: {len(rows)} article pages, {saved} saved.")
         except Exception as exc:
@@ -115,10 +117,12 @@ def _run_spider_feeds(run_id: str) -> int:
     return total_saved
 
 
-def run_scraper_pipeline(run_id: str):
+def run_scraper_pipeline(run_id: str, event_id=None):
     """Scrape -> enrich -> save. enrich.py performs the Supabase upsert."""
     env = os.environ.copy()
     env["PIPELINE_RUN_ID"] = run_id
+    if event_id not in (None, ""):
+        env["PIPELINE_EVENT_ID"] = str(event_id)
     with tempfile.TemporaryDirectory(prefix=f"run-{run_id}-", dir=STORAGE_DIR) as run_dir:
         run_path = Path(run_dir)
         raw_file = run_path / "articles.raw.json"
@@ -144,7 +148,7 @@ def run_scraper_pipeline(run_id: str):
             stats = _load_pipeline_stats(stats_file)
 
             print("3. Deep-crawling spider feeds...")
-            crawl_saved = _run_spider_feeds(run_id)
+            crawl_saved = _run_spider_feeds(run_id, event_id)
 
             update_pipeline_run(
                 run_id,
@@ -191,16 +195,16 @@ def health_check():
 
 
 @app.get("/api/feeds")
-def get_feeds():
-    """Configured sources for the dashboard sidebar."""
-    feeds = bootstrap_feeds()
+def get_feeds(event_id: int = None):
+    """Configured sources for the dashboard, optionally scoped to one event."""
+    feeds = list_feeds(event_id) if event_id else bootstrap_feeds()
     source = feeds[0].get("source", "supabase") if feeds else "supabase"
     return {"feeds": feeds, "source": source}
 
 
 @app.get("/api/pipeline-runs")
-def get_pipeline_runs(limit: int = 10):
-    return {"runs": list_pipeline_runs(limit=max(1, min(int(limit), 25)))}
+def get_pipeline_runs(limit: int = 10, event_id: int | None = None):
+    return {"runs": list_pipeline_runs(limit=max(1, min(int(limit), 25)), event_id=event_id)}
 
 
 @app.get("/api/articles")
@@ -211,6 +215,7 @@ def get_articles(
     limit: int = 24,
     offset: int = 0,
     sort: str = "published.desc",
+    event_id: int | None = None,
 ):
     return list_articles(
         search=search,
@@ -219,6 +224,7 @@ def get_articles(
         limit=limit,
         offset=offset,
         sort=sort,
+        event_id=event_id,
     )
 
 
@@ -226,8 +232,9 @@ def get_articles(
 def get_articles_stats(
     search: str | None = None,
     category: str | None = None,
+    event_id: int | None = None,
 ):
-    return get_article_stats(search=search, category=category)
+    return get_article_stats(search=search, category=category, event_id=event_id)
 
 
 @app.post("/api/feeds")
@@ -268,11 +275,70 @@ def remove_feed(feed_id: int):
     return {"ok": True}
 
 
+@app.get("/api/events")
+def get_events():
+    """List all events (newest first)."""
+    return {"events": list_events()}
+
+
+@app.get("/api/events/{id_or_slug}")
+def get_single_event(id_or_slug: str):
+    event = get_event(id_or_slug)
+    if not event:
+        return {"error": "Event not found"}
+    return {"event": event}
+
+
+@app.post("/api/events")
+def add_event(payload: dict):
+    """Create an event, then save its suggested sources into feeds (deduped)."""
+    payload = payload or {}
+    event = create_event(payload)
+    if not event:
+        return {"error": "Unable to create event. A name is required; check Supabase credentials."}
+
+    saved_sources = 0
+    for src in (payload.get("sources") or []):
+        if not isinstance(src, dict):
+            continue
+        value = str(src.get("value") or src.get("url") or "").strip()
+        if not value:
+            continue
+        feed = create_feed({
+            "url": value,
+            "name": src.get("name") or value,
+            "platform": src.get("platform") or "web",
+            "term_type": src.get("term_type") or "link",
+            "event_id": event["id"],
+        })
+        if feed:
+            saved_sources += 1
+
+    return {"event": event, "saved_sources": saved_sources}
+
+
+@app.put("/api/events/{event_id}")
+def edit_event(event_id: int, payload: dict):
+    event = update_event(event_id, payload or {})
+    if not event:
+        return {"error": "Unable to update event."}
+    return {"event": event}
+
+
+@app.post("/api/events/suggest")
+def suggest_event_endpoint(payload: dict):
+    """AI prefill: turn a description into suggested event fields + sources."""
+    return suggest_event(payload or {})
+
+
 @app.post("/scrape")
-def trigger_scrape(background_tasks: BackgroundTasks):
-    run = create_pipeline_run(status="queued", stage="queued", message="Queued for execution.")
+def trigger_scrape(background_tasks: BackgroundTasks, payload: dict = None):
+    event_id = (payload or {}).get("event_id")
+    run = create_pipeline_run(
+        status="queued", stage="queued", message="Queued for execution.", event_id=event_id,
+    )
     run_id = run["id"] if run else uuid.uuid4().hex
-    background_tasks.add_task(run_scraper_pipeline, run_id)
+    background_tasks.add_task(run_scraper_pipeline, run_id, event_id)
     return {
         "message": "Scraper pipeline triggered. It will upload to Supabase when finished.",
         "run_id": run_id,
@@ -316,6 +382,7 @@ def x_search(payload: dict):
         rows = x_source.search_x(
             queries=queries, hashtags=hashtags, accounts=accounts, urls=urls,
             max_items=max_items, sort=sort, save=save, enrich=enrich,
+            event_id=payload.get("event_id"),
         )
     except Exception as e:
         return {"error": f"X search failed: {e}"}
@@ -361,6 +428,7 @@ def fb_search(payload: dict):
         rows = fb_source.search_fb(
             queries=queries, hashtags=hashtags, accounts=accounts, links=links,
             max_items=max_items, save=save, enrich=enrich,
+            event_id=payload.get("event_id"),
         )
     except Exception as e:
         return {"error": f"Facebook search failed: {e}"}
@@ -460,28 +528,69 @@ def delete_articles():
     return {"ok": True}
 
 
+def _retrieve_context(question, event_id=None, k=10):
+    """Semantic search: embed the question and pull the top-k corpus rows."""
+    from embeddings import embed_one, to_pgvector
+    literal = to_pgvector(embed_one(question))
+    if not literal or not config.SUPABASE_URL or not config.SUPABASE_SERVICE_KEY:
+        return []
+    try:
+        resp = requests.post(
+            f"{config.SUPABASE_URL.rstrip('/')}/rest/v1/rpc/match_corpus",
+            headers={
+                "apikey": config.SUPABASE_SERVICE_KEY,
+                "Authorization": f"Bearer {config.SUPABASE_SERVICE_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={"query_embedding": literal, "match_event_id": event_id, "match_count": k},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+        return rows if isinstance(rows, list) else []
+    except Exception as e:
+        print(f"  retrieval error: {e}")
+        return []
+
+
 @app.post("/api/chat")
 async def chat(payload: dict):
-    """Intelligence Copilot -> DeepSeek over the filtered articles."""
+    """Intelligence Copilot -> semantic retrieval over the corpus -> DeepSeek."""
     if not config.DEEPSEEK_API_KEY:
         return {"error": "DEEPSEEK_API_KEY not set"}
 
     question = str(payload.get("question", "")).strip()[:2000]
     if not question:
         return {"error": "Empty question"}
-    articles = (payload.get("articles") or [])[:80]
-    total = int(payload.get("total") or len(articles))
 
-    context = "\n".join(
-        f"{i + 1}. [{a.get('source', '?')} | {a.get('sentiment', 'neutral')} | "
-        f"{a.get('category', 'other')} | score {a.get('relevance_score', '?')}] "
-        f"{a.get('title', '')}\n   {a.get('summary', '')}"
-        for i, a in enumerate(articles)
-    )
-    user_prompt = (
-        f"There are {total} articles in the current view.\n\n"
-        f"{context or '(none)'}\n\nQuestion: {question}"
-    )
+    event_id = payload.get("event_id")
+    hits = _retrieve_context(question, event_id=event_id, k=10)
+
+    if hits:
+        context = "\n\n".join(
+            f"{i + 1}. [{h.get('source', '?')} | {h.get('sentiment') or 'n/a'} | "
+            f"{h.get('category') or 'n/a'} | relevance {round(float(h.get('similarity') or 0), 2)}] "
+            f"{h.get('title', '')}\n   {(h.get('content') or '')[:600]}"
+            for i, h in enumerate(hits)
+        )
+        user_prompt = (
+            f"Top {len(hits)} excerpts most relevant to the question (semantic search "
+            f"over the event corpus):\n\n{context}\n\nQuestion: {question}"
+        )
+    else:
+        # Fallback: the slice the client sent (e.g. before embeddings are backfilled).
+        articles = (payload.get("articles") or [])[:80]
+        total = int(payload.get("total") or len(articles))
+        context = "\n".join(
+            f"{i + 1}. [{a.get('source', '?')} | {a.get('sentiment', 'neutral')} | "
+            f"{a.get('category', 'other')} | score {a.get('relevance_score', '?')}] "
+            f"{a.get('title', '')}\n   {a.get('summary', '')}"
+            for i, a in enumerate(articles)
+        )
+        user_prompt = (
+            f"There are {total} articles in the current view.\n\n"
+            f"{context or '(none)'}\n\nQuestion: {question}"
+        )
 
     try:
         resp = requests.post(

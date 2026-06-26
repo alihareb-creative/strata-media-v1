@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { BarChart3, Globe, Tag, Star, PieChart as PieIcon } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { supabase } from '../supabaseClient';
+import { useEvents } from '../EventContext';
 
 const CAT_COLORS = ['#ff6b35', '#4aa3ff', '#2ed573', '#9b6bff', '#ffb13b', '#ff4757', '#16c7c7', '#747d8c'];
 const SENT = {
@@ -14,6 +15,7 @@ const SENT = {
 // Pure-display analytics over the crawl corpus (spider + X + Facebook), which is
 // where the enriched rows live. Reads crawl_pages directly — no data changes.
 export default function InsightsPanel() {
+  const { currentEventId } = useEvents();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -21,10 +23,12 @@ export default function InsightsPanel() {
     let active = true;
     (async () => {
       try {
-        const { data } = await supabase
+        let query = supabase
           .from('crawl_pages')
           .select('sentiment,category,source,brands,relevance_score')
           .limit(5000);
+        if (currentEventId) query = query.eq('event_id', currentEventId);
+        const { data } = await query;
         if (active) setRows(Array.isArray(data) ? data : []);
       } catch {
         if (active) setRows([]);
@@ -33,7 +37,7 @@ export default function InsightsPanel() {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [currentEventId]);
 
   const stats = useMemo(() => {
     const sent = { positive: 0, negative: 0, neutral: 0 };

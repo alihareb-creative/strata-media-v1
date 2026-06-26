@@ -56,7 +56,7 @@ def fetch_crawl_pages():
         r = requests.get(
             f"{SUPABASE_URL}/rest/v1/crawl_pages",
             headers={**HEADERS, "Range-Unit": "items", "Range": f"{offset}-{offset + page - 1}"},
-            params={"select": "id,url,source,title,text"}, timeout=60,
+            params={"select": "id,url,source,title,text,event_id"}, timeout=60,
         )
         r.raise_for_status()
         batch = r.json()
@@ -69,7 +69,7 @@ def fetch_crawl_pages():
 
 def write_rollup(records):
     requests.post(
-        f"{SUPABASE_URL}/rest/v1/sentiment_rollup?on_conflict=brand",
+        f"{SUPABASE_URL}/rest/v1/sentiment_rollup?on_conflict=event_id,brand",
         headers={**HEADERS, "Content-Type": "application/json",
                  "Prefer": "resolution=merge-duplicates"},
         data=json.dumps(records), timeout=60,
@@ -129,7 +129,7 @@ def main():
     pairs = (model.approxSimilarityJoin(feats, feats, DEDUP_THRESHOLD, distCol="dist")
              .filter("datasetA.id < datasetB.id"))
     dup_ids = pairs.select(F.col("datasetB.id").alias("id")).distinct()
-    unique = feats.join(dup_ids, "id", "left_anti").select("id", "source", "title", "text")
+    unique = feats.join(dup_ids, "id", "left_anti").select("id", "source", "title", "text", "event_id")
 
     total, kept = df.count(), unique.count()
     print(f"Dedup: {total} -> {kept} unique ({total - kept} near-duplicates collapsed)")
@@ -141,7 +141,7 @@ def main():
               .withColumn("brand", F.explode(find_brands("text"))))
 
     # ---- 3. Roll up per brand with a sample-size floor ----
-    roll = (scored.groupBy("brand").agg(
+    roll = (scored.groupBy("event_id", "brand").agg(
                 F.count("*").alias("mentions"),
                 F.round(F.avg("score"), 3).alias("avg_sentiment"),
                 F.sum((F.col("label") == "positive").cast("int")).alias("positive"),

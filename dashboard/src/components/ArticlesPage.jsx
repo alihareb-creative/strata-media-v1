@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ExternalLink, Calendar, CarFront, Tag, Search, ChevronLeft, ChevronRight, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useEvents } from '../EventContext';
 
 const SENTIMENTS = ['all', 'positive', 'negative', 'neutral'];
 const CATEGORIES = ['all', 'review', 'event', 'recall', 'auction', 'race', 'tech', 'industry', 'other'];
@@ -22,6 +23,7 @@ function articleDate(value) {
 }
 
 export default function ArticlesPage() {
+  const { currentEventId } = useEvents();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [sentiment, setSentiment] = useState('all');
@@ -58,6 +60,7 @@ export default function ArticlesPage() {
         params.set('limit', String(limit));
         params.set('offset', String(offset));
         params.set('sort', sort);
+        if (currentEventId) params.set('event_id', currentEventId);
 
         const res = await fetch(`/api/articles?${params.toString()}`, { signal: controller.signal });
         const data = await res.json().catch(() => ({}));
@@ -80,7 +83,7 @@ export default function ArticlesPage() {
 
     loadArticles();
     return () => controller.abort();
-  }, [search, sentiment, category, limit, offset, sort, reloadToken]);
+  }, [search, sentiment, category, limit, offset, sort, reloadToken, currentEventId]);
 
   const start = total === 0 ? 0 : offset + 1;
   const end = Math.min(offset + articles.length, total);
@@ -141,7 +144,7 @@ export default function ArticlesPage() {
               <Trash2 size={16} />
               {deletingAll ? 'Deleting...' : 'Delete All Articles'}
             </button>
-            <Link to="/dashboard" className="btn-secondary" style={{ textDecoration: 'none' }}>
+            <Link to={currentEventId ? `/e/${currentEventId}/dashboard` : '/events'} className="btn-secondary" style={{ textDecoration: 'none' }}>
               Back to Dashboard
             </Link>
           </div>

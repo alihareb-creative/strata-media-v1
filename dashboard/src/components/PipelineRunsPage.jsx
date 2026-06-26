@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Database, RefreshCw } from 'lucide-react';
+import { useEvents } from '../EventContext';
 
 function prettyStage(stage) {
   if (!stage) return 'queued';
@@ -17,6 +18,7 @@ function stageColor(status) {
 }
 
 export default function PipelineRunsPage() {
+  const { currentEventId } = useEvents();
   const [runs, setRuns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -25,7 +27,7 @@ export default function PipelineRunsPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/pipeline-runs?limit=25');
+      const res = await fetch(`/api/pipeline-runs?limit=25${currentEventId ? `&event_id=${currentEventId}` : ''}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || `Failed to load pipeline runs (${res.status})`);
       setRuns(Array.isArray(data?.runs) ? data.runs : []);
@@ -39,7 +41,7 @@ export default function PipelineRunsPage() {
 
   useEffect(() => {
     loadRuns();
-  }, []);
+  }, [currentEventId]);
 
   return (
     <div style={{ minHeight: '100vh', padding: '32px 28px 40px' }}>
@@ -59,7 +61,7 @@ export default function PipelineRunsPage() {
             <button className="btn-secondary" onClick={loadRuns} disabled={loading}>
               <RefreshCw size={16} /> Refresh
             </button>
-            <Link to="/dashboard" className="btn-secondary" style={{ textDecoration: 'none' }}>
+            <Link to={currentEventId ? `/e/${currentEventId}/dashboard` : '/events'} className="btn-secondary" style={{ textDecoration: 'none' }}>
               Back to Dashboard
             </Link>
           </div>

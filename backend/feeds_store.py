@@ -31,6 +31,12 @@ def _response_error(resp):
     return f"HTTP {resp.status_code}"
 
 
+FEED_COLUMNS = (
+    "id,url,name,enabled,source_type,category,platform,term_type,event_id,"
+    "created_at,updated_at"
+)
+
+
 def _normalize_record(row):
     url = (row.get("url") or "").strip()
     name = (row.get("name") or "").strip() or _default_name(url)
@@ -45,6 +51,9 @@ def _normalize_record(row):
         "enabled": bool(row.get("enabled", True)),
         "source_type": source_type,
         "category": row.get("category") or "",
+        "platform": row.get("platform") or "web",
+        "term_type": row.get("term_type") or "link",
+        "event_id": row.get("event_id"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
         "source": row.get("source", "supabase"),
@@ -62,19 +71,20 @@ def _fallback_records():
     return []
 
 
-def list_feeds():
-    """Return feed records from Supabase."""
+def list_feeds(event_id=None):
+    """Return feed records from Supabase, optionally scoped to one event."""
     if not config.SUPABASE_URL or not config.SUPABASE_SERVICE_KEY:
         return _fallback_records()
+
+    params = {"select": FEED_COLUMNS, "order": "created_at.asc"}
+    if event_id not in (None, ""):
+        params["event_id"] = f"eq.{event_id}"
 
     try:
         resp = requests.get(
             _feeds_endpoint(),
             headers=_headers(),
-            params={
-                "select": "id,url,name,enabled,source_type,category,created_at,updated_at",
-                "order": "created_at.asc",
-            },
+            params=params,
             timeout=30,
         )
         resp.raise_for_status()
@@ -99,13 +109,20 @@ def _upsert_payload(feed):
     source_type = (feed.get("source_type") or inferred_type or "rss").strip().lower() or "rss"
     if inferred_type == "social":
         source_type = "social"
-    return {
+    platform = (feed.get("platform") or "web").strip().lower() or "web"
+    term_type = (feed.get("term_type") or "link").strip().lower() or "link"
+    payload = {
         "url": url,
         "name": (feed.get("name") or "").strip() or _default_name(url),
         "enabled": bool(feed.get("enabled", True)),
         "source_type": source_type,
         "category": (feed.get("category") or "").strip(),
+        "platform": platform,
+        "term_type": term_type,
     }
+    if feed.get("event_id") not in (None, ""):
+        payload["event_id"] = feed.get("event_id")
+    return payload
 
 
 def _fetch_feed_by_url(url):
@@ -116,7 +133,7 @@ def _fetch_feed_by_url(url):
         _feeds_endpoint(),
         headers=_headers(),
         params={
-            "select": "id,url,name,enabled,source_type,category,created_at,updated_at",
+            "select": FEED_COLUMNS,
             "url": f"eq.{url}",
             "limit": 1,
         },
@@ -137,7 +154,7 @@ def _fetch_feed_by_id(feed_id):
         _feeds_endpoint(),
         headers=_headers(),
         params={
-            "select": "id,url,name,enabled,source_type,category,created_at,updated_at",
+            "select": FEED_COLUMNS,
             "id": f"eq.{feed_id}",
             "limit": 1,
         },
@@ -160,7 +177,7 @@ def bootstrap_feeds():
             _feeds_endpoint(),
             headers=_headers(),
             params={
-                "select": "id,url,name,enabled,source_type,category,created_at,updated_at",
+                "select": FEED_COLUMNS,
                 "order": "created_at.asc",
             },
             timeout=30,
@@ -184,7 +201,7 @@ def create_feed(feed):
 
     try:
         resp = requests.post(
-            f"{_feeds_endpoint()}?on_conflict=url",
+            f"{_feeds_endpoint()}?on_conflict=event_id,platform,term_type,url",
             headers={
                 **_headers(),
                 "Prefer": "resolution=merge-duplicates,return=representation",

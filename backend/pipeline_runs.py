@@ -57,19 +57,23 @@ def _fetch_by_id(run_id):
     return None
 
 
-def list_pipeline_runs(limit=10):
+def list_pipeline_runs(limit=10, event_id=None):
     if not config.SUPABASE_URL or not config.SUPABASE_SERVICE_KEY:
         return []
+
+    params = {
+        "select": "id,pipeline,status,stage,message,articles_scraped,articles_cleaned,articles_saved,crawl_pages,error,started_at,finished_at,created_at,updated_at",
+        "order": "created_at.desc",
+        "limit": str(limit),
+    }
+    if event_id not in (None, ""):
+        params["event_id"] = f"eq.{event_id}"
 
     try:
         resp = requests.get(
             _endpoint(),
             headers=_headers(),
-            params={
-                "select": "id,pipeline,status,stage,message,articles_scraped,articles_cleaned,articles_saved,crawl_pages,error,started_at,finished_at,created_at,updated_at",
-                "order": "created_at.desc",
-                "limit": str(limit),
-            },
+            params=params,
             timeout=15,
         )
         resp.raise_for_status()
@@ -81,7 +85,7 @@ def list_pipeline_runs(limit=10):
     return []
 
 
-def create_pipeline_run(run_id=None, pipeline="scrape", status="queued", stage="queued", message=""):
+def create_pipeline_run(run_id=None, pipeline="scrape", status="queued", stage="queued", message="", event_id=None):
     if not config.SUPABASE_URL or not config.SUPABASE_SERVICE_KEY:
         return None
 
@@ -93,6 +97,8 @@ def create_pipeline_run(run_id=None, pipeline="scrape", status="queued", stage="
         "stage": stage,
         "message": message,
     }
+    if event_id not in (None, ""):
+        payload["event_id"] = event_id
 
     try:
         resp = requests.post(

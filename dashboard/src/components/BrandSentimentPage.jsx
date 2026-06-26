@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
+import { useEvents } from '../EventContext';
 import { motion } from 'framer-motion';
 import { BarChart3, TrendingUp, TrendingDown } from 'lucide-react';
 
@@ -7,22 +8,27 @@ const sentColor = (s) => (s > 0.15 ? '#2ed573' : s < -0.15 ? '#ff4757' : '#9aa0a
 const confBadge = { high: '#2ed573', medium: '#ffb13b', low: '#9aa0aa' };
 
 export default function BrandSentimentPage() {
+  const { currentEventId } = useEvents();
   const [rows, setRows] = useState([]);
   const [crawlCount, setCrawlCount] = useState(null);
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase
+      let rollupQuery = supabase
         .from('sentiment_rollup')
         .select('*')
         .order('mentions', { ascending: false });
+      if (currentEventId) rollupQuery = rollupQuery.eq('event_id', currentEventId);
+      const { data } = await rollupQuery;
       if (data) setRows(data);
-      const { count } = await supabase
+      let countQuery = supabase
         .from('crawl_pages')
         .select('*', { count: 'exact', head: true });
+      if (currentEventId) countQuery = countQuery.eq('event_id', currentEventId);
+      const { count } = await countQuery;
       if (typeof count === 'number') setCrawlCount(count);
     })();
-  }, []);
+  }, [currentEventId]);
 
   const maxMentions = Math.max(1, ...rows.map((r) => r.mentions || 0));
 

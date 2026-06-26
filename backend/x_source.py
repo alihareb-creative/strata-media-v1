@@ -237,7 +237,7 @@ def tweet_to_row(item, crawl_id, fetched_at):
 
 def search_x(queries=None, hashtags=None, accounts=None, urls=None,
              max_items=DEFAULT_MAX_ITEMS, sort=DEFAULT_SORT, lang=DEFAULT_LANG,
-             since="", until="", save=True, enrich=True):
+             since="", until="", save=True, enrich=True, event_id=None):
     """Search X and (optionally) enrich + save tweets to crawl_pages. Returns rows."""
     terms = build_search_terms(
         queries or [], hashtags or [], accounts or [], urls or []
@@ -269,7 +269,7 @@ def search_x(queries=None, hashtags=None, accounts=None, urls=None,
         rows = enrich_records(rows)
 
     if save and rows:
-        saved = save_crawl_pages(rows)
+        saved = save_crawl_pages(rows, event_id=event_id)
         print(f"Upserted {saved} rows to crawl_pages")
     return rows
 
