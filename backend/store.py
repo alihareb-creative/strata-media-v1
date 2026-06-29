@@ -5,6 +5,7 @@ place that writes to the database. Upserts on `url` (merge-duplicates), so
 re-seeing an article from a feed updates it in place instead of duplicating.
 """
 
+import hashlib
 import os
 
 import requests
@@ -12,7 +13,7 @@ import requests
 import config
 
 ARTICLE_COLUMNS = (
-    "url", "source", "feed", "title", "author", "published", "text",
+    "url", "source", "feed", "title", "author", "published", "text", "english_text",
     "fetched_at", "summary", "sentiment", "relevance_score", "category",
     "organizations", "entities", "topics", "key_points", "risks", "opportunities",
     "brands", "car_models", "embedding",
@@ -41,6 +42,87 @@ def _resolve_event_id(row, override=None):
     return row.get("event_id") or override or _env_event_id()
 
 
+def _claim_key(source_table, source_row_id, claim):
+    raw = f"{source_table}:{source_row_id}:{str(claim).strip().casefold()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def save_opinion_claims(source_table, saved_rows, original_rows, event_id=None):
+    """Persist validated atomic claims attached to successfully saved sources."""
+    if not saved_rows:
+        return 0
+    from embeddings import embed_texts, to_pgvector
+
+    originals = {str(row.get("url") or ""): row for row in original_rows}
+    pending = []
+    for saved in saved_rows:
+        original = originals.get(str(saved.get("url") or ""), {})
+        resolved_event_id = _resolve_event_id(original, event_id)
+        for claim in original.get("opinion_claims") or []:
+            text = " | ".join(filter(None, (
+                claim.get("aspect"), claim.get("theme"), claim.get("claim"),
+            )))
+            pending.append({
+                "source_table": source_table,
+                "source_row_id": saved.get("id"),
+                "source_url": saved.get("url"),
+                "event_id": resolved_event_id,
+                "car_model": claim.get("car_model") or None,
+                "speaker_type": claim.get("speaker_type") or "unknown",
+                "is_promotional": claim.get("is_promotional"),
+                "aspect": claim.get("aspect"),
+                "theme": claim.get("theme"),
+                "sentiment": claim.get("sentiment") or "neutral",
+                "claim": claim.get("claim"),
+                "evidence": claim.get("evidence"),
+                "confidence": claim.get("confidence"),
+                "_embedding_text": text,
+            })
+    if not pending:
+        return 0
+
+    vecs = embed_texts([row.pop("_embedding_text") for row in pending])
+    if len(vecs) != len(pending):
+        print("  opinion claim embedding failed; claims were not saved")
+        return 0
+    for row, vec in zip(pending, vecs):
+        row["embedding"] = to_pgvector(vec)
+        row["claim_key"] = _claim_key(
+            row["source_table"], row["source_row_id"], row["claim"],
+        )
+    # Overlapping enrichment windows can produce the same normalized claim
+    # with slightly different evidence. A single INSERT ... ON CONFLICT cannot
+    # update the same key twice, so collapse duplicates before the REST upsert.
+    unique = {}
+    for row in pending:
+        current = unique.get(row["claim_key"])
+        if current is None or float(row.get("confidence") or 0) > float(
+            current.get("confidence") or 0
+        ):
+            unique[row["claim_key"]] = row
+    pending = list(unique.values())
+
+    endpoint = (
+        f"{config.SUPABASE_URL}/rest/v1/opinion_claims"
+        "?on_conflict=claim_key"
+    )
+    headers = {
+        "apikey": config.SUPABASE_SERVICE_KEY,
+        "Authorization": f"Bearer {config.SUPABASE_SERVICE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=minimal",
+    }
+    try:
+        resp = requests.post(endpoint, headers=headers, json=pending, timeout=60)
+        if not resp.ok:
+            print(f"  opinion_claims rejected payload: {resp.text[:1000]}")
+        resp.raise_for_status()
+        return len(pending)
+    except Exception as e:
+        print(f"  opinion_claims upload error: {e}")
+        return 0
+
+
 def _row(article):
     row = {k: article.get(k) for k in ARTICLE_COLUMNS}
     event_id = _resolve_event_id(article)
@@ -50,7 +132,8 @@ def _row(article):
 
 
 CRAWL_COLUMNS = (
-    "crawl_id", "url", "source", "seed", "title", "text", "words", "depth", "fetched_at",
+    "crawl_id", "url", "source", "seed", "title", "text", "english_text",
+    "words", "depth", "fetched_at",
     # Enrichment (populated for spider-type feeds; null for raw Spider-Mode saves).
     "summary", "sentiment", "relevance_score", "category",
     "organizations", "entities", "topics", "key_points", "risks", "opportunities",
@@ -80,7 +163,7 @@ def save_crawl_pages(rows, batch_size=50, event_id=None):
         "apikey": config.SUPABASE_SERVICE_KEY,
         "Authorization": f"Bearer {config.SUPABASE_SERVICE_KEY}",
         "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates",
+        "Prefer": "resolution=merge-duplicates,return=representation",
     }
     endpoint = f"{config.SUPABASE_URL}/rest/v1/crawl_pages?on_conflict=url"
 
@@ -93,6 +176,9 @@ def save_crawl_pages(rows, batch_size=50, event_id=None):
             resp = requests.post(endpoint, headers=headers, json=batch, timeout=30)
             resp.raise_for_status()
             sent += len(batch)
+            save_opinion_claims(
+                "crawl_pages", resp.json(), chunk, event_id=event_id,
+            )
         except Exception as e:
             print(f"  crawl_pages upload error: {e}")
     return sent
@@ -111,7 +197,7 @@ def save_articles(articles, batch_size=50):
         "apikey": config.SUPABASE_SERVICE_KEY,
         "Authorization": f"Bearer {config.SUPABASE_SERVICE_KEY}",
         "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates",
+        "Prefer": "resolution=merge-duplicates,return=representation",
     }
     endpoint = f"{config.SUPABASE_URL}/rest/v1/articles?on_conflict=url"
 
@@ -124,6 +210,7 @@ def save_articles(articles, batch_size=50):
             resp = requests.post(endpoint, headers=headers, json=batch, timeout=30)
             resp.raise_for_status()
             sent += len(batch)
+            save_opinion_claims("articles", resp.json(), chunk)
             print(f"  Uploaded batch {i // batch_size + 1} ({len(batch)} articles)")
         except Exception as e:
             print(f"  Supabase upload error for batch {i // batch_size + 1}: {e}")

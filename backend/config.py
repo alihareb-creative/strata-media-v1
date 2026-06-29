@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
-from trafilatura.feeds import find_feed_urls
 
 BASE_DIR = Path(__file__).resolve().parent
 DOTENV_FILE = BASE_DIR / ".env"
@@ -118,6 +117,7 @@ def _discover_feed_urls(url: str):
     if not url:
         return []
     try:
+        from trafilatura.feeds import find_feed_urls
         discovered = find_feed_urls(url)
         if isinstance(discovered, list):
             return [u.strip() for u in discovered if u and u.strip()]

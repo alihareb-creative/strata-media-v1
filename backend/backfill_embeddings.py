@@ -1,6 +1,6 @@
 """Backfill embeddings for rows that don't have one yet.
 
-Run once after applying vector_search.sql + deploying the `embed` edge function:
+Run once after applying vector_search.sql:
     python backfill_embeddings.py
 
 Safe to re-run — it only touches rows where embedding is null.
@@ -28,7 +28,11 @@ def _fetch_missing(table):
     resp = requests.get(
         f"{config.SUPABASE_URL}/rest/v1/{table}",
         headers=_headers(),
-        params={"select": "id,title,text", "embedding": "is.null", "limit": str(PAGE)},
+        params={
+            "select": "id,title,text,english_text",
+            "embedding": "is.null",
+            "limit": str(PAGE),
+        },
         timeout=60,
     )
     resp.raise_for_status()

@@ -1,8 +1,32 @@
-Analyze this article and return ONLY a JSON object, no explanation.
+Analyze this source and return ONLY a JSON object, no explanation.
 Title: {title}
 Text: {text}
+Extract up to 8 atomic opinion claims. Each claim must express one opinion
+about one vehicle aspect. Evidence MUST be an exact, contiguous quote copied
+from Text. Do not manufacture evidence or turn factual specifications into
+opinions. Use a stable lowercase aspect path such as interior.leather,
+interior.seats, ride.comfort, handling.steering, powertrain.performance,
+reliability, value, design.exterior, or technology.infotainment.
+
+speaker_type describes the speaker represented by the source:
+- enthusiast: enthusiast/community/forum commentary
+- owner: identifiable vehicle owner
+- customer: buyer or shopper
+- journalist: professional review/editorial voice
+- official: manufacturer, dealer, regulator, or press release
+- unknown: evidence is insufficient
+
+"theme" is a short normalized complaint or praise suitable for grouping
+paraphrases, for example "leather feels synthetic and cheap".
+Set is_promotional to true only when the claim is sales-led, sponsored,
+manufacturer/dealer messaging, or primarily encourages purchase. Editorial
+praise and genuine owner/enthusiast praise are not promotional.
+Write all analytical fields in English, except evidence, which must remain an
+exact quote in its original language. Set source_language to the dominant
+language using an ISO 639-1 code such as en, ar, fr, de, es, or it.
 Return this exact JSON structure:
 {
+    "source_language": "en",
     "summary": "2 sentence summary",
     "entities": ["people", "products", "projects", "places"],
     "organizations": ["companies", "groups", "institutions"],
@@ -12,5 +36,18 @@ Return this exact JSON structure:
     "opportunities": ["opportunities", "or", "upsides"],
     "sentiment": "positive|negative|neutral",
     "category": "review|event|recall|auction|race|tech|industry|other",
-    "relevance_score": 1
+    "relevance_score": 1,
+    "opinion_claims": [
+        {
+            "car_model": "specific model or empty string",
+            "speaker_type": "enthusiast|owner|customer|journalist|official|unknown",
+            "is_promotional": false,
+            "aspect": "interior.leather",
+            "theme": "leather feels synthetic and cheap",
+            "sentiment": "positive|negative|neutral|mixed",
+            "claim": "concise normalized opinion",
+            "evidence": "exact quote copied from Text",
+            "confidence": 0.0
+        }
+    ]
 }

@@ -10,6 +10,7 @@ the backfill script, and chat retrieval.
 
 EMBED_DIM = 384
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
+QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 _model = None
 
@@ -44,6 +45,11 @@ def embed_one(text):
     return vecs[0] if vecs else None
 
 
+def embed_query(text):
+    """Embed a short retrieval query using BGE's recommended instruction."""
+    return embed_one(f"{QUERY_INSTRUCTION}{str(text or '').strip()}")
+
+
 def to_pgvector(vec):
     """Format a python list as the pgvector text literal: '[1,2,3]'."""
     if vec is None or len(vec) == 0:
@@ -54,5 +60,5 @@ def to_pgvector(vec):
 def build_doc_text(row):
     """The text we embed for a crawl/article row: title + body."""
     title = (row.get("title") or "").strip()
-    body = (row.get("text") or "").strip()
+    body = (row.get("english_text") or row.get("text") or "").strip()
     return (f"{title}\n\n{body}" if title else body)[:8000]

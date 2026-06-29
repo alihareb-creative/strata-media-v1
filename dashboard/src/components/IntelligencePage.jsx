@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabaseClient';
 import { useEvents } from '../EventContext';
 import '../styles/Intelligence.css';
-import { Send, Bot, User, X, FileText, ChevronRight, Filter } from 'lucide-react';
+import { Send, Bot, User, X, FileText, ChevronRight, Filter, Paperclip, Check, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -10,12 +10,13 @@ import remarkGfm from 'remark-gfm';
 export default function IntelligencePage() {
   const { currentEventId } = useEvents();
   const [articles, setArticles] = useState([]);
-  const [filteredArticles, setFilteredArticles] = useState([]);
 
   // Filters
   const [selectedSites, setSelectedSites] = useState([]);
   const [selectedSentiments, setSelectedSentiments] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
+  const [filtersAttached, setFiltersAttached] = useState(false);
+  const [excludePromotional, setExcludePromotional] = useState(false);
 
   // Chat
   const [chatInput, setChatInput] = useState('');
@@ -36,7 +37,11 @@ export default function IntelligencePage() {
     async function fetchData() {
       try {
         let artsQuery = supabase.from('articles').select('*').order('published', { ascending: false });
-        let crawlQuery = supabase.from('crawl_pages').select('url,source,title,text').order('created_at', { ascending: false }).limit(400);
+        let crawlQuery = supabase
+          .from('crawl_pages')
+          .select('url,source,title,text,summary,sentiment,category,relevance_score')
+          .order('created_at', { ascending: false })
+          .limit(400);
         if (currentEventId) {
           artsQuery = artsQuery.eq('event_id', currentEventId);
           crawlQuery = crawlQuery.eq('event_id', currentEventId);
@@ -49,10 +54,10 @@ export default function IntelligencePage() {
           source: c.source,
           title: c.title,
           text: c.text,
-          summary: (c.text || '').slice(0, 280),
-          sentiment: null,
-          category: 'crawl',
-          relevance_score: null,
+          summary: c.summary || (c.text || '').slice(0, 280),
+          sentiment: c.sentiment,
+          category: c.category || 'crawl',
+          relevance_score: c.relevance_score,
           origin: 'crawl',
         }));
 
@@ -70,7 +75,7 @@ export default function IntelligencePage() {
   }, [currentEventId]);
 
   // Filter logic
-  useEffect(() => {
+  const filteredArticles = useMemo(() => {
     let result = articles;
     if (selectedSites.length > 0) {
       result = result.filter((a) => selectedSites.includes(a.source));
@@ -81,13 +86,19 @@ export default function IntelligencePage() {
     if (selectedCategories.length > 0) {
       result = result.filter((a) => selectedCategories.includes(a.category));
     }
-    setFilteredArticles(result);
+    return result;
   }, [articles, selectedSites, selectedSentiments, selectedCategories]);
 
   // Derived filter options
   const sites = [...new Set(articles.map((a) => a.source).filter(Boolean))];
   const categories = [...new Set(articles.map((a) => a.category).filter(Boolean))];
   const sentiments = ['positive', 'negative', 'neutral'];
+  const attachedFilterLabels = [
+    ...selectedSites,
+    ...selectedSentiments.map((value) => `${value} sentiment`),
+    ...selectedCategories,
+    ...(excludePromotional ? ['exclude promotional'] : []),
+  ];
 
   const toggleFilter = (setFn, currentList, value) => {
     if (currentList.includes(value)) {
@@ -101,7 +112,12 @@ export default function IntelligencePage() {
     const question = (presetText ?? chatInput).trim();
     if (!question || isThinking) return;
 
-    const newHistory = [...chatHistory, { role: 'user', text: question }];
+    const filterSnapshot = filtersAttached ? attachedFilterLabels : [];
+    const scopedArticles = filtersAttached ? filteredArticles : articles;
+    const newHistory = [
+      ...chatHistory,
+      { role: 'user', text: question, filters: filterSnapshot },
+    ];
     setChatHistory(newHistory);
     setChatInput('');
     setIsThinking(true);
@@ -113,8 +129,16 @@ export default function IntelligencePage() {
         body: JSON.stringify({
           question,
           event_id: currentEventId || null,
-          total: filteredArticles.length,
-          articles: filteredArticles.map((a) => ({
+          filters: {
+            enabled: filtersAttached,
+            sources: selectedSites,
+            sentiments: selectedSentiments,
+            categories: selectedCategories,
+            speaker_types: [],
+            exclude_promotional: excludePromotional,
+          },
+          total: scopedArticles.length,
+          articles: scopedArticles.map((a) => ({
             source: a.source,
             sentiment: a.sentiment,
             category: a.category,
@@ -230,7 +254,17 @@ export default function IntelligencePage() {
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
                   </div>
                 ) : (
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>
+                  <div>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>
+                    {msg.filters?.length > 0 && (
+                      <div className="message-filter-context">
+                        <Paperclip size={12} />
+                        {msg.filters.map((filter) => (
+                          <span key={filter}>{filter}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </motion.div>
@@ -239,17 +273,61 @@ export default function IntelligencePage() {
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="chat-bubble bot">
               <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                 <Bot size={18} style={{ color: 'var(--primary-color)' }} />
-                <div style={{ color: 'var(--text-light)' }}>Analyzing {filteredArticles.length} articles...</div>
+                <div style={{ color: 'var(--text-light)' }}>
+                  Analyzing {filtersAttached ? filteredArticles.length : articles.length} articles...
+                </div>
               </div>
             </motion.div>
           )}
         </div>
 
         <div className="chat-input-container">
+          <div className={`ai-filter-scope ${filtersAttached ? 'attached' : ''}`}>
+            <button
+              type="button"
+              className="attach-filter-btn"
+              aria-pressed={filtersAttached}
+              onClick={() => setFiltersAttached((current) => !current)}
+              disabled={isThinking}
+            >
+              {filtersAttached ? <Check size={16} /> : <Paperclip size={16} />}
+              {filtersAttached ? 'Filters attached' : 'Attach filters'}
+            </button>
+
+            <div className="ai-filter-summary" aria-live="polite">
+              {filtersAttached ? (
+                attachedFilterLabels.length > 0 ? (
+                  attachedFilterLabels.map((filter) => <span key={filter}>{filter}</span>)
+                ) : (
+                  <span className="filter-scope-empty">No visual filters selected — using the full event</span>
+                )
+              ) : (
+                <span className="filter-scope-empty">AI searches the full event</span>
+              )}
+            </div>
+
+            {filtersAttached && (
+              <label className="promo-filter-option">
+                <input
+                  type="checkbox"
+                  checked={excludePromotional}
+                  onChange={(event) => setExcludePromotional(event.target.checked)}
+                />
+                <ShieldCheck size={15} />
+                Exclude promotional
+              </label>
+            )}
+          </div>
           <div className="chat-input-box">
             <input
               type="text"
-              placeholder={isThinking ? 'Thinking...' : `Ask about the ${filteredArticles.length} filtered articles...`}
+              placeholder={
+                isThinking
+                  ? 'Thinking...'
+                  : filtersAttached
+                    ? `Ask about the ${filteredArticles.length} attached matches...`
+                    : `Ask across all ${articles.length} items...`
+              }
               value={chatInput}
               disabled={isThinking}
               onChange={(e) => setChatInput(e.target.value)}

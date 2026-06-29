@@ -530,8 +530,8 @@ def delete_articles():
 
 def _retrieve_context(question, event_id=None, k=10):
     """Semantic search: embed the question and pull the top-k corpus rows."""
-    from embeddings import embed_one, to_pgvector
-    literal = to_pgvector(embed_one(question))
+    from embeddings import embed_query, to_pgvector
+    literal = to_pgvector(embed_query(question))
     if not literal or not config.SUPABASE_URL or not config.SUPABASE_SERVICE_KEY:
         return []
     try:
@@ -564,9 +564,49 @@ async def chat(payload: dict):
         return {"error": "Empty question"}
 
     event_id = payload.get("event_id")
-    hits = _retrieve_context(question, event_id=event_id, k=10)
+    from opinion_analysis import analyze_claims
+    analysis_filters = payload.get("filters")
+    claim_analysis = await asyncio.to_thread(
+        analyze_claims, question, event_id, analysis_filters,
+    )
+    themes = claim_analysis.get("themes") or []
+    filters_attached = bool(
+        isinstance(analysis_filters, dict)
+        and analysis_filters.get("enabled") is True
+    )
+    hits = [] if themes or filters_attached else _retrieve_context(
+        question, event_id=event_id, k=10,
+    )
 
-    if hits:
+    if themes:
+        theme_context = []
+        for index, theme in enumerate(themes, 1):
+            quotes = "\n".join(
+                f'      - "{item.get("quote", "")}" ({item.get("speaker_type", "unknown")}; '
+                f'{item.get("url") or "no URL"})'
+                for item in theme.get("evidence") or []
+            )
+            theme_context.append(
+                f"{index}. {theme.get('theme')} | aspect={theme.get('aspect')} | "
+                f"sentiment={theme.get('sentiment')} | "
+                f"independent_sources={theme.get('mentions')}\n{quotes}"
+            )
+        user_prompt = (
+            f"Claim analysis mode: {claim_analysis.get('mode')}.\n"
+            f"Applied filters: {json.dumps(claim_analysis.get('filters') or {}, sort_keys=True)}.\n"
+            f"Filtered source population: {claim_analysis.get('population')} distinct rows.\n"
+            "Themes below were clustered from atomic, evidence-backed opinion claims. "
+            "Counts are distinct source rows. Do not change, extrapolate, or invent counts.\n\n"
+            + "\n\n".join(theme_context)
+            + f"\n\nQuestion: {question}"
+        )
+    elif filters_attached:
+        user_prompt = (
+            "No evidence-backed opinion claims matched the attached filters. "
+            "State that clearly, do not broaden the scope, and suggest removing "
+            f"one filter if appropriate.\n\nQuestion: {question}"
+        )
+    elif hits:
         context = "\n\n".join(
             f"{i + 1}. [{h.get('source', '?')} | {h.get('sentiment') or 'n/a'} | "
             f"{h.get('category') or 'n/a'} | relevance {round(float(h.get('similarity') or 0), 2)}] "
