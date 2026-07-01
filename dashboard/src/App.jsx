@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import StatsOverview from './components/StatsOverview';
 import FeedsPage from './components/FeedsPage';
@@ -10,6 +10,7 @@ import PipelineRunsPage from './components/PipelineRunsPage';
 import SpiderPage from './components/SpiderPage';
 import BrandSentimentPage from './components/BrandSentimentPage';
 import ArticlesPage from './components/ArticlesPage';
+import ClarityDashboard from './components/ClarityDashboard';
 import { RefreshCw, MessageSquare, GitMerge, Rss, Newspaper, CalendarDays } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { supabase } from './supabaseClient';
@@ -29,6 +30,7 @@ function RouteShell({ children, backTo, backLabel, backStyle }) {
 
 export default function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   const pathname = location.pathname;
   const workflowSelectionStorageKey = 'strata.workflowSelectedEventIds';
 
@@ -435,6 +437,14 @@ export default function App() {
     }
   };
 
+  const openEventWorkflow = (eventId) => {
+    const id = Number(eventId);
+    if (!Number.isFinite(id)) return;
+    setSelectedEventId(id);
+    setWorkflowSelectedEventIds([id]);
+    navigate('/workflow');
+  };
+
   const renderDashboardView = () => (
     <div className="layout">
       <div className="bg-pattern"></div>
@@ -507,6 +517,8 @@ export default function App() {
             loading={isLoadingReportStats || crawlCount == null}
           />
         </motion.div>
+
+        <ClarityDashboard eventId={selectedEventId} eventName={selectedEvent?.name} />
       </main>
     </div>
   );
@@ -554,6 +566,7 @@ export default function App() {
         onCreateEvent={createEvent}
         onUpdateEvent={updateEvent}
         onDeleteEvent={deleteEvent}
+        onOpenWorkflow={openEventWorkflow}
         isLoadingEvents={isLoadingEvents}
       />
     </RouteShell>
@@ -588,7 +601,7 @@ export default function App() {
         path="/intelligence"
         element={(
           <RouteShell backTo="/dashboard" backLabel="Back to Dashboard" backStyle={{ background: 'white' }}>
-            <IntelligencePage event={selectedEvent} eventId={selectedEventId} />
+            <IntelligencePage key={selectedEventId ?? 'all'} event={selectedEvent} eventId={selectedEventId} />
           </RouteShell>
         )}
       />

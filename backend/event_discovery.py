@@ -477,7 +477,28 @@ def discover_event_links(event):
     if not isinstance(event, dict):
         return {"suggested_sources": [], "feed_ids": [], "feeds": [], "resolved_urls": []}
 
-    suggestions = _deepseek_source_suggestions(event)
+    suggestions = []
+    for source in event.get("sources") or []:
+        if not isinstance(source, dict):
+            continue
+        value = str(source.get("value") or "").strip()
+        platform = str(source.get("platform") or "web").strip().lower()
+        if not value:
+            continue
+        if platform == "x" and not value.startswith(("http://", "https://")):
+            value = f"https://x.com/{value.lstrip('@')}"
+        elif platform == "facebook" and not value.startswith(("http://", "https://")):
+            value = f"https://facebook.com/{value.lstrip('@').replace(' ', '')}"
+        suggestions.append(
+            {
+                "kind": "url",
+                "value": value,
+                "title": str(source.get("name") or "").strip(),
+                "reason": "Reviewed source from event setup.",
+            }
+        )
+    if not suggestions:
+        suggestions = _deepseek_source_suggestions(event)
     resolved_sources = []
     seen_urls = set()
     for item in suggestions:

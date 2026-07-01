@@ -25,7 +25,9 @@ from fastapi.responses import StreamingResponse
 
 import config
 from event_discovery import discover_event_links
+from events_ai import suggest_event
 from articles_store import get_article_stats, list_articles
+from clarity import get_clarity
 from events_store import (
     create_event,
     delete_event,
@@ -250,13 +252,14 @@ def _default_discovery_result(event):
     }
 
 
-def _save_event_with_discovery(event):
+def _save_event_with_discovery(event, sources=None):
     if not isinstance(event, dict):
         return None, {}
 
+    discovery_event = {**event, "sources": sources or []}
     discovery = (
-        discover_event_links(event)
-        if (event.get("hashtags") or event.get("keywords"))
+        discover_event_links(discovery_event)
+        if (event.get("hashtags") or event.get("keywords") or sources)
         else _default_discovery_result(event)
     )
     if discovery.get("feed_ids") is not None:
@@ -273,7 +276,7 @@ def add_event(payload: dict):
             "error": "Unable to create event. Check Supabase credentials and URL.",
             "detail": detail or "The event request did not return a row.",
         }
-    event, discovery = _save_event_with_discovery(event)
+    event, discovery = _save_event_with_discovery(event, (payload or {}).get("sources"))
     return {"event": event, "discovery": discovery}
 
 
@@ -286,8 +289,13 @@ def edit_event(event_id: int, payload: dict):
             "error": "Unable to update event. Check Supabase credentials and URL.",
             "detail": detail or "The update request did not return a row.",
         }
-    event, discovery = _save_event_with_discovery(event)
+    event, discovery = _save_event_with_discovery(event, (payload or {}).get("sources"))
     return {"event": event, "discovery": discovery}
+
+
+@app.post("/api/events/suggest")
+def suggest_event_details(payload: dict):
+    return suggest_event(payload or {})
 
 
 @app.delete("/api/events/{event_id}")
@@ -334,6 +342,11 @@ def get_articles_stats(
     event_id: int | None = None,
 ):
     return get_article_stats(search=search, category=category, event_id=event_id)
+
+
+@app.get("/api/clarity")
+def get_dashboard_clarity(event_id: int | None = None):
+    return get_clarity(event_id=event_id)
 
 
 @app.post("/api/feeds")

@@ -1,17 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import '../styles/Intelligence.css';
-import { Send, Bot, User, X, FileText, ChevronRight, Filter } from 'lucide-react';
+import { Send, Bot, User, X, FileText, ChevronRight, Filter, Paperclip, Check, Unplug } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 export default function IntelligencePage({ event = null, eventId = null }) {
   const [articles, setArticles] = useState([]);
-  const [filteredArticles, setFilteredArticles] = useState([]);
 
   const [selectedSites, setSelectedSites] = useState([]);
   const [selectedSentiments, setSelectedSentiments] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
+  const [filtersAttached, setFiltersAttached] = useState(false);
 
   const [chatInput, setChatInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
@@ -23,16 +23,6 @@ export default function IntelligencePage({ event = null, eventId = null }) {
   ]);
 
   const [selectedArticle, setSelectedArticle] = useState(null);
-
-  useEffect(() => {
-    setSelectedArticle(null);
-    setChatHistory([
-      {
-        role: 'bot',
-        text: 'Hello! I am your Intelligence Copilot. Select an event or browse all events, then ask me to summarize or analyze the articles.',
-      },
-    ]);
-  }, [eventId]);
 
   useEffect(() => {
     async function fetchData() {
@@ -61,7 +51,7 @@ export default function IntelligencePage({ event = null, eventId = null }) {
     fetchData();
   }, [eventId]);
 
-  useEffect(() => {
+  const filteredArticles = useMemo(() => {
     let result = articles;
     if (selectedSites.length > 0) {
       result = result.filter((a) => selectedSites.includes(a.source));
@@ -72,26 +62,47 @@ export default function IntelligencePage({ event = null, eventId = null }) {
     if (selectedCategories.length > 0) {
       result = result.filter((a) => selectedCategories.includes(a.category));
     }
-    setFilteredArticles(result);
+    return result;
   }, [articles, selectedSites, selectedSentiments, selectedCategories]);
 
   const sites = [...new Set(articles.map((a) => a.source).filter(Boolean))];
   const categories = [...new Set(articles.map((a) => a.category).filter(Boolean))];
   const sentiments = ['positive', 'negative', 'neutral'];
 
+  const attachedFilters = [
+    ...selectedSites.map((value) => ({ type: 'site', value, label: value })),
+    ...selectedSentiments.map((value) => ({ type: 'sentiment', value, label: `${value} sentiment` })),
+    ...selectedCategories.map((value) => ({ type: 'category', value, label: value })),
+  ];
+
   const toggleFilter = (setFn, currentList, value) => {
     if (currentList.includes(value)) {
       setFn(currentList.filter((v) => v !== value));
+      if (attachedFilters.length === 1) setFiltersAttached(false);
     } else {
       setFn([...currentList, value]);
+      setFiltersAttached(true);
     }
+  };
+
+  const removeAttachedFilter = (filter) => {
+    if (filter.type === 'site') {
+      setSelectedSites((values) => values.filter((value) => value !== filter.value));
+    } else if (filter.type === 'sentiment') {
+      setSelectedSentiments((values) => values.filter((value) => value !== filter.value));
+    } else {
+      setSelectedCategories((values) => values.filter((value) => value !== filter.value));
+    }
+    if (attachedFilters.length === 1) setFiltersAttached(false);
   };
 
   const handleSendMessage = async (presetText) => {
     const question = (presetText ?? chatInput).trim();
     if (!question || isThinking) return;
 
-    const newHistory = [...chatHistory, { role: 'user', text: question }];
+    const filterSnapshot = filtersAttached ? attachedFilters.map((filter) => filter.label) : [];
+    const scopedArticles = filtersAttached ? filteredArticles : articles;
+    const newHistory = [...chatHistory, { role: 'user', text: question, filters: filterSnapshot }];
     setChatHistory(newHistory);
     setChatInput('');
     setIsThinking(true);
@@ -102,7 +113,13 @@ export default function IntelligencePage({ event = null, eventId = null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question,
-          total: filteredArticles.length,
+          total: scopedArticles.length,
+          filters: {
+            enabled: filtersAttached,
+            sources: selectedSites,
+            sentiments: selectedSentiments,
+            categories: selectedCategories,
+          },
           event: event
             ? {
                 id: event.id,
@@ -118,7 +135,7 @@ export default function IntelligencePage({ event = null, eventId = null }) {
               }
             : null,
           event_id: eventId,
-          articles: filteredArticles.map((a) => ({
+          articles: scopedArticles.map((a) => ({
             source: a.source,
             sentiment: a.sentiment,
             category: a.category,
@@ -200,19 +217,12 @@ export default function IntelligencePage({ event = null, eventId = null }) {
       </div>
 
       <div className="intell-chat">
-        <div
-          style={{
-            padding: '20px 40px',
-            borderBottom: '1px solid rgba(0,0,0,0.05)',
-            background: 'rgba(255,255,255,0.4)',
-            backdropFilter: 'blur(10px)',
-          }}
-        >
+        <div className="intell-chat-header">
           <h2 className="title" style={{ fontSize: '1.5rem' }}>
             Strata Intelligence Copilot
           </h2>
           <p className="subtitle" style={{ fontSize: '0.9rem' }}>
-            Chatting over {filteredArticles.length} articles
+            Chatting over {filtersAttached ? filteredArticles.length : articles.length} articles
             {event ? ` - ${event.name}` : ' - all events'}
           </p>
         </div>
@@ -236,7 +246,15 @@ export default function IntelligencePage({ event = null, eventId = null }) {
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
                   </div>
                 ) : (
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>
+                  <div>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>
+                    {msg.filters?.length > 0 && (
+                      <div className="message-filter-context">
+                        <Paperclip size={12} />
+                        {msg.filters.map((filter) => <span key={filter}>{filter}</span>)}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </motion.div>
@@ -245,23 +263,62 @@ export default function IntelligencePage({ event = null, eventId = null }) {
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="chat-bubble bot">
               <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                 <Bot size={18} style={{ color: 'var(--primary-color)' }} />
-                <div style={{ color: 'var(--text-light)' }}>Analyzing {filteredArticles.length} articles...</div>
+                <div style={{ color: 'var(--text-light)' }}>
+                  Analyzing {filtersAttached ? filteredArticles.length : articles.length} articles...
+                </div>
               </div>
             </motion.div>
           )}
         </div>
 
         <div className="chat-input-container">
+          <div className={`ai-filter-scope ${filtersAttached ? 'attached' : ''}`}>
+            <button
+              type="button"
+              className="attach-filter-btn"
+              aria-pressed={filtersAttached}
+              onClick={() => setFiltersAttached((attached) => !attached)}
+              disabled={isThinking || attachedFilters.length === 0}
+            >
+              {filtersAttached ? <Check size={15} /> : <Unplug size={15} />}
+              {filtersAttached ? 'Filters connected' : 'Filters disconnected'}
+            </button>
+
+            <div className="ai-filter-summary" aria-live="polite">
+              {attachedFilters.length > 0 ? (
+                attachedFilters.map((filter) => (
+                  <span className={filtersAttached ? 'connected' : ''} key={`${filter.type}-${filter.value}`}>
+                    {filter.label}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${filter.label}`}
+                      onClick={() => removeAttachedFilter(filter)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))
+              ) : (
+                <span className="filter-scope-empty">Select a filter on the left to connect it to the Copilot.</span>
+              )}
+            </div>
+          </div>
           <div className="chat-input-box">
             <input
               type="text"
-              placeholder={isThinking ? 'Thinking...' : `Ask about the ${filteredArticles.length} filtered articles...`}
+              placeholder={
+                isThinking
+                  ? 'Thinking...'
+                  : filtersAttached
+                    ? `Ask about ${filteredArticles.length} connected matches...`
+                    : `Ask across all ${articles.length} articles...`
+              }
               value={chatInput}
-              disabled={isThinking || filteredArticles.length === 0}
+              disabled={isThinking || articles.length === 0}
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
             />
-            <button className="chat-send-btn" onClick={() => handleSendMessage()} disabled={isThinking || filteredArticles.length === 0}>
+            <button className="chat-send-btn" onClick={() => handleSendMessage()} disabled={isThinking || articles.length === 0}>
               <Send size={18} />
             </button>
           </div>
@@ -269,7 +326,7 @@ export default function IntelligencePage({ event = null, eventId = null }) {
             <button
               className="btn-secondary"
               style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'rgba(255,255,255,0.6)' }}
-              disabled={isThinking || filteredArticles.length === 0}
+              disabled={isThinking || articles.length === 0}
               onClick={() => handleSendMessage('Summarize the overall sentiment and the key themes across these articles.')}
             >
               Summarize Themes
@@ -277,7 +334,7 @@ export default function IntelligencePage({ event = null, eventId = null }) {
             <button
               className="btn-secondary"
               style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'rgba(255,255,255,0.6)' }}
-              disabled={isThinking || filteredArticles.length === 0}
+              disabled={isThinking || articles.length === 0}
               onClick={() => handleSendMessage('Draft a short executive brief highlighting the most important signals in these articles.')}
             >
               Draft Brief

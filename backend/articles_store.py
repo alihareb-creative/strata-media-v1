@@ -182,6 +182,23 @@ def list_articles(search=None, sentiment=None, category=None, event_id=None, lim
         "offset": str(offset),
         "order": f"{field}.{direction}",
     }
+
+
+def list_articles_for_analysis(event_id=None, limit=500):
+    """Fetch a larger read-only batch for dashboard aggregation in one request."""
+    try:
+        limit = max(1, min(int(limit), 500))
+    except Exception:
+        limit = 500
+    params = {
+        "select": ARTICLES_SELECT,
+        "limit": str(limit),
+        "offset": "0",
+        "order": "published.desc",
+    }
+    _apply_filters(params, event_id=event_id)
+    rows, _ = _fetch_articles(params)
+    return rows
     _apply_filters(params, search=search, sentiment=sentiment, category=category, event_id=event_id)
     rows, total = _fetch_articles(params)
     return {

@@ -1,42 +1,83 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { CalendarDays, Plus, Pencil, Trash2, Check, X, Search, Flag, Clock3, Layers3, Link2, RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertTriangle, ArrowLeft, ArrowRight, CalendarDays, Check, Hash, Link2,
+  GitMerge, Loader, MapPin, Pencil, Plus, Search, Sparkles, Tag, Trash2, Users, X,
+} from 'lucide-react';
+
+const PAGE_SIZE = 10;
+const STATUS_OPTIONS = ['draft', 'active', 'archived'];
+const PLATFORMS = ['web', 'x', 'facebook'];
+const TERM_TYPES = ['link', 'account', 'page'];
 
 const emptyDraft = {
   name: '',
   status: 'draft',
   description: '',
   location: '',
-  target_audience: '',
-  hashtags: '',
-  keywords: '',
-  start_date: '',
-  end_date: '',
-  feed_ids: [],
+  targetAudience: [],
+  keywords: [],
+  hashtags: [],
+  eventDate: '',
+  endDate: '',
+  sources: [],
+  feedIds: [],
 };
 
-const STATUS_OPTIONS = ['draft', 'active', 'archived'];
-const PAGE_SIZE = 10;
+const dedupe = (values) => {
+  const seen = new Set();
+  return values.filter((value) => {
+    const key = String(value || '').trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
 
-function toDateInput(value) {
+const listValue = (value) => {
+  if (Array.isArray(value)) return value.map(String).map((item) => item.trim()).filter(Boolean);
+  return String(value || '').split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+};
+
+const dateValue = (value) => {
   if (!value) return '';
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '';
-  return parsed.toISOString().slice(0, 10);
-}
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
+};
 
-function toListInput(values) {
-  if (!Array.isArray(values)) return '';
-  return values.join(', ');
-}
+function PillEditor({ values, setValues, placeholder, prefix = '' }) {
+  const [input, setInput] = useState('');
+  const add = () => {
+    const value = input.trim().replace(/^#/, '');
+    if (!value) return;
+    setValues((current) => dedupe([...current, value]));
+    setInput('');
+  };
 
-function parseListInput(value) {
-  return [...new Set(
-    String(value || '')
-      .split(/[\n,]/)
-      .map((item) => item.trim())
-      .filter(Boolean)
-  )];
+  return (
+    <div className="event-flow-pill-editor">
+      {values.map((value, index) => (
+        <span key={`${value}-${index}`} className="event-flow-pill">
+          {prefix}{value}
+          <button type="button" aria-label={`Remove ${value}`} onClick={() => setValues((current) => current.filter((_, i) => i !== index))}>
+            <X size={12} />
+          </button>
+        </span>
+      ))}
+      <input
+        value={input}
+        onChange={(event) => setInput(event.target.value)}
+        onBlur={add}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ',') {
+            event.preventDefault();
+            add();
+          }
+        }}
+        placeholder={placeholder}
+      />
+    </div>
+  );
 }
 
 export default function EventsPage({
@@ -45,710 +86,402 @@ export default function EventsPage({
   onCreateEvent,
   onUpdateEvent,
   onDeleteEvent,
+  onOpenWorkflow,
   isLoadingEvents,
 }) {
-  const [draft, setDraft] = useState(emptyDraft);
+  const [mode, setMode] = useState(null);
+  const [step, setStep] = useState(1);
   const [editingId, setEditingId] = useState(null);
+  const [draft, setDraft] = useState(emptyDraft);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [isSaving, setIsSaving] = useState(false);
-  const [lastDiscovery, setLastDiscovery] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [feedAssignQuery, setFeedAssignQuery] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiFilled, setAiFilled] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [discovery, setDiscovery] = useState(null);
 
-  const feedNameById = useMemo(() => {
-    const map = new Map();
-    feeds.forEach((feed) => {
-      map.set(Number(feed.id), feed.name || feed.url || `Feed ${feed.id}`);
-    });
-    return map;
-  }, [feeds]);
-
-  const feedEventsById = useMemo(() => {
-    const map = new Map();
-    events.forEach((event) => {
-      (event.feed_ids || []).forEach((feedId) => {
-        const id = Number(feedId);
-        if (!map.has(id)) map.set(id, []);
-        map.get(id).push(event);
-      });
-    });
-    return map;
-  }, [events]);
-
-  const visibleAssignableFeeds = useMemo(() => {
-    const needle = feedAssignQuery.trim().toLowerCase();
-    if (!needle) return feeds;
-
-    return feeds.filter((feed) => {
-      const searchable = [
-        feed.name,
-        feed.url,
-        feed.category,
-        feed.source_type,
-        feed.enabled ? 'enabled' : 'disabled',
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(needle));
-      return searchable;
-    });
-  }, [feeds, feedAssignQuery]);
-
-  const selectedFeedCount = draft.feed_ids.length;
-  const visibleSelectedCount = visibleAssignableFeeds.filter((feed) => draft.feed_ids.includes(Number(feed.id))).length;
-  const allVisibleSelected = visibleAssignableFeeds.length > 0 && visibleSelectedCount === visibleAssignableFeeds.length;
-
-  const stats = useMemo(() => {
-    const total = events.length;
-    const active = events.filter((event) => (event.status || '').toLowerCase() === 'active').length;
-    const draftCount = events.filter((event) => (event.status || '').toLowerCase() === 'draft').length;
-    const archived = events.filter((event) => (event.status || '').toLowerCase() === 'archived').length;
-    const assignedFeeds = new Set(events.flatMap((event) => (event.feed_ids || []).map(Number))).size;
-    return { total, active, draftCount, archived, assignedFeeds };
-  }, [events]);
+  const feedById = useMemo(() => new Map(feeds.map((feed) => [Number(feed.id), feed])), [feeds]);
 
   const visibleEvents = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return events.filter((event) => {
-      const feedNames = (event.feed_ids || []).map((feedId) => feedNameById.get(Number(feedId))).filter(Boolean);
-      const hashtagNames = (event.hashtags || []).map((value) => String(value).trim()).filter(Boolean);
-      const keywordNames = (event.keywords || []).map((value) => String(value).trim()).filter(Boolean);
-      const matchesQuery =
-        !needle ||
-        [
-          event.name,
-          event.status,
-          event.description,
-          event.location,
-          event.target_audience,
-          event.start_date,
-          event.end_date,
-          ...hashtagNames,
-          ...keywordNames,
-          ...feedNames,
-        ]
-          .filter(Boolean)
-          .some((value) => String(value).toLowerCase().includes(needle));
+      const assigned = (event.feed_ids || []).map((id) => feedById.get(Number(id))?.name).filter(Boolean);
+      const searchable = [
+        event.name, event.description, event.location, event.target_audience,
+        event.start_date, event.end_date, ...(event.keywords || []), ...(event.hashtags || []), ...assigned,
+      ].filter(Boolean);
+      const matchesQuery = !needle || searchable.some((value) => String(value).toLowerCase().includes(needle));
       const matchesStatus = statusFilter === 'all' || (event.status || 'draft').toLowerCase() === statusFilter;
       return matchesQuery && matchesStatus;
     });
-  }, [events, feedNameById, query, statusFilter]);
+  }, [events, feedById, query, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(visibleEvents.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
-  const pagedEvents = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return visibleEvents.slice(start, start + PAGE_SIZE);
-  }, [visibleEvents, safePage]);
+  const pagedEvents = visibleEvents.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [query, statusFilter]);
+  const closeFlow = () => {
+    setMode(null);
+    setStep(1);
+    setEditingId(null);
+    setDraft(emptyDraft);
+    setAiFilled(false);
+    setError('');
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  };
 
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
+  const startCreate = () => {
+    closeFlow();
+    setMode('create');
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  };
 
-  useEffect(() => {
-    if (!editingId) return;
-    const current = events.find((event) => Number(event.id) === Number(editingId));
-    if (!current) {
-      setEditingId(null);
-      setDraft(emptyDraft);
-      return;
-    }
-
-    setDraft({
-      name: current.name || '',
-      status: current.status || 'draft',
-      description: current.description || '',
-      location: current.location || '',
-      target_audience: current.target_audience || '',
-      hashtags: toListInput(current.hashtags),
-      keywords: toListInput(current.keywords),
-      start_date: toDateInput(current.start_date),
-      end_date: toDateInput(current.end_date),
-      feed_ids: Array.isArray(current.feed_ids) ? current.feed_ids.map(Number) : [],
-    });
-  }, [events, editingId]);
-
-  const beginEdit = (event) => {
+  const startEdit = (event) => {
+    const eventFeeds = (event.feed_ids || []).map((id) => feedById.get(Number(id))).filter(Boolean);
     setEditingId(event.id);
-    setLastDiscovery(null);
-    setFeedAssignQuery('');
+    setMode('edit');
+    setStep(2);
+    setAiFilled(false);
+    setError('');
     setDraft({
       name: event.name || '',
       status: event.status || 'draft',
       description: event.description || '',
       location: event.location || '',
-      target_audience: event.target_audience || '',
-      hashtags: toListInput(event.hashtags),
-      keywords: toListInput(event.keywords),
-      start_date: toDateInput(event.start_date),
-      end_date: toDateInput(event.end_date),
-      feed_ids: Array.isArray(event.feed_ids) ? event.feed_ids.map(Number) : [],
+      targetAudience: listValue(event.target_audience),
+      keywords: listValue(event.keywords),
+      hashtags: listValue(event.hashtags),
+      eventDate: dateValue(event.start_date),
+      endDate: dateValue(event.end_date),
+      sources: eventFeeds.map((feed) => ({
+        platform: feed.source_type === 'social' && /x\.com|twitter\.com/i.test(feed.url || '') ? 'x' : 'web',
+        term_type: feed.source_type === 'social' ? 'account' : 'link',
+        value: feed.url || '',
+      })),
+      feedIds: (event.feed_ids || []).map(Number),
     });
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
   };
 
-  const reset = () => {
-    setEditingId(null);
-    setFeedAssignQuery('');
-    setDraft(emptyDraft);
-  };
-
-  const toggleFeed = (feedId) => {
-    const id = Number(feedId);
-    setDraft((prev) => ({
-      ...prev,
-      feed_ids: prev.feed_ids.includes(id)
-        ? prev.feed_ids.filter((value) => value !== id)
-        : [...prev.feed_ids, id],
-    }));
-  };
-
-  const selectAllVisibleFeeds = () => {
-    setDraft((prev) => ({
-      ...prev,
-      feed_ids: Array.from(
-        new Set([
-          ...prev.feed_ids,
-          ...visibleAssignableFeeds.map((feed) => Number(feed.id)),
-        ])
-      ),
-    }));
-  };
-
-  const clearVisibleFeeds = () => {
-    const visibleIds = new Set(visibleAssignableFeeds.map((feed) => Number(feed.id)));
-    setDraft((prev) => ({
-      ...prev,
-      feed_ids: prev.feed_ids.filter((id) => !visibleIds.has(Number(id))),
-    }));
-  };
-
-  const submit = async () => {
-    if (isSaving) return;
-
-    const payload = {
-      name: draft.name.trim(),
-      status: draft.status,
-      description: draft.description.trim(),
-      location: draft.location.trim(),
-      target_audience: draft.target_audience.trim(),
-      hashtags: parseListInput(draft.hashtags),
-      keywords: parseListInput(draft.keywords),
-      start_date: draft.start_date || null,
-      end_date: draft.end_date || null,
-      feed_ids: draft.feed_ids,
-    };
-
-    if (!payload.name) return;
-
-    setIsSaving(true);
+  const generate = async () => {
+    if (!draft.description.trim() || aiLoading) return;
+    setAiLoading(true);
+    setError('');
     try {
-      let result = null;
-      if (editingId) {
-        result = await onUpdateEvent?.(editingId, payload);
-      } else {
-        result = await onCreateEvent?.(payload);
-      }
-      setLastDiscovery(result?.discovery ?? null);
-      reset();
+      const response = await fetch('/api/events/suggest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: draft.description,
+          name: draft.name,
+          location: draft.location,
+          event_date: draft.eventDate,
+          target_audience: draft.targetAudience,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.error) throw new Error(data.error || `Suggestion failed (${response.status})`);
+      const suggestion = data.suggestion || {};
+      setDraft((current) => ({
+        ...current,
+        name: current.name || suggestion.name || '',
+        eventDate: current.eventDate || suggestion.event_date || '',
+        location: current.location || suggestion.location || '',
+        targetAudience: dedupe([...current.targetAudience, ...(suggestion.target_audience || [])]),
+        keywords: dedupe([...current.keywords, ...(suggestion.keywords || [])]),
+        hashtags: dedupe([...current.hashtags, ...(suggestion.hashtags || [])]),
+        sources: [
+          ...current.sources,
+          ...(suggestion.sources || []).filter((source) => source?.value),
+        ],
+      }));
+      setAiFilled(true);
+      setStep(2);
+    } catch (requestError) {
+      setError(requestError.message || 'Could not generate event details.');
     } finally {
-      setIsSaving(false);
+      setAiLoading(false);
+    }
+  };
+
+  const updateSource = (index, patch) => {
+    setDraft((current) => ({
+      ...current,
+      sources: current.sources.map((source, i) => (i === index ? { ...source, ...patch } : source)),
+    }));
+  };
+
+  const save = async () => {
+    if (!draft.name.trim() || saving) {
+      if (!draft.name.trim()) setError('An event name is required.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const payload = {
+        name: draft.name.trim(),
+        status: draft.status,
+        description: draft.description.trim(),
+        location: draft.location.trim(),
+        target_audience: draft.targetAudience.join(', '),
+        keywords: draft.keywords,
+        hashtags: draft.hashtags,
+        start_date: draft.eventDate || null,
+        end_date: draft.endDate || null,
+        feed_ids: draft.feedIds,
+        sources: draft.sources.filter((source) => source.value?.trim()),
+      };
+      const result = editingId
+        ? await onUpdateEvent?.(editingId, payload)
+        : await onCreateEvent?.(payload);
+      setDiscovery(result?.discovery || null);
+      closeFlow();
+    } catch (saveError) {
+      setError(saveError.message || 'Could not save the event.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const remove = async (event) => {
-    const confirmed = window.confirm(`Delete event "${event.name}"?`);
-    if (!confirmed) return;
+    if (!window.confirm(`Delete event "${event.name}"?`)) return;
     await onDeleteEvent?.(event.id);
-    if (editingId === event.id) reset();
+    if (Number(editingId) === Number(event.id)) closeFlow();
   };
 
   return (
-    <div className="admin-page-shell">
-      <div className="admin-page-header">
+    <div className={`admin-page-shell ${mode ? 'event-onboarding-active' : ''}`}>
+      {!mode && (
+        <>
+          <div className="admin-page-header event-page-header">
         <div>
-          <div className="admin-page-kicker">
-            <CalendarDays size={14} /> Event planner
-          </div>
+          <div className="admin-page-kicker"><CalendarDays size={14} /> Event planner</div>
           <h1 className="admin-page-title">Events</h1>
           <p className="admin-page-subtitle">
-            Shape each news cycle as its own workspace, attach shared feeds, and keep every scrape tied to a named event.
+            Define a monitoring event, review AI-suggested sources, and keep every scrape tied to the right scope.
           </p>
         </div>
-        <div className="admin-page-toolbar">
-          <div className="admin-page-toolbar-meta">
-            <span>Status</span>
-            <strong>{events.length ? 'Configured' : 'Empty'}</strong>
+        <button className="btn-primary" type="button" onClick={startCreate}>
+          <Plus size={18} /> Add new event
+        </button>
           </div>
-          <div className="admin-page-toolbar-meta">
-            <span>Forms</span>
-            <strong>{editingId ? 'Editing' : 'Creating'}</strong>
-          </div>
-        </div>
-      </div>
 
-      <div className="admin-stats-grid">
-        <div className="admin-stat-card">
-          <div className="admin-stat-icon"><Layers3 size={18} /></div>
-          <div>
-            <span>Total events</span>
-            <strong>{stats.total.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-icon" style={{ background: 'rgba(46, 213, 115, 0.12)', color: '#2ed573' }}><Flag size={18} /></div>
-          <div>
-            <span>Active</span>
-            <strong>{stats.active.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-icon" style={{ background: 'rgba(255, 159, 67, 0.14)', color: 'var(--primary-color)' }}><Clock3 size={18} /></div>
-          <div>
-            <span>Draft</span>
-            <strong>{stats.draftCount.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-icon" style={{ background: 'rgba(116, 125, 140, 0.14)', color: '#747d8c' }}><Link2 size={18} /></div>
-          <div>
-            <span>Unique feeds in use</span>
-            <strong>{stats.assignedFeeds.toLocaleString()}</strong>
-          </div>
-        </div>
-      </div>
-
-      <div className="admin-toolbar-row">
+          <div className="admin-toolbar-row">
         <label className="admin-search">
           <Search size={16} />
           <input
-            type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search events, dates, statuses, or assigned feeds"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Search events, dates, topics, or feeds"
           />
         </label>
-
-        <select className="filter-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <select
+          className="filter-select"
+          value={statusFilter}
+          onChange={(event) => {
+            setStatusFilter(event.target.value);
+            setCurrentPage(1);
+          }}
+        >
           <option value="all">All statuses</option>
-          {STATUS_OPTIONS.map((status) => (
-            <option key={status} value={status}>
-              {status[0].toUpperCase() + status.slice(1)}
-            </option>
-          ))}
+          {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>)}
         </select>
-      </div>
-
-      <div className="admin-split-layout">
-        <div className="glass-card admin-form-panel">
-          <div className="panel-header-tight">
-            <strong style={{ fontSize: '1rem' }}>{editingId ? 'Edit Event' : 'Add Event'}</strong>
-            <span className="panel-chip">{editingId ? 'Update this event scope' : 'Create a new event scope'}</span>
           </div>
-            <input
-              type="text"
-              className="feed-input"
-              placeholder="Event name"
-              value={draft.name}
-              onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-              disabled={isSaving}
-            />
-            <textarea
-              className="feed-input"
-              placeholder="Event description"
-              rows={3}
-              value={draft.description}
-              onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
-              style={{ resize: 'vertical', minHeight: 92 }}
-              disabled={isSaving}
-            />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <input
-                type="text"
-                className="feed-input"
-                placeholder="Location"
-                value={draft.location}
-                onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
-                disabled={isSaving}
-              />
-              <input
-                type="text"
-                className="feed-input"
-                placeholder="Target audience"
-                value={draft.target_audience}
-                onChange={(e) => setDraft((prev) => ({ ...prev, target_audience: e.target.value }))}
-                disabled={isSaving}
-              />
+
+          <section className="glass-card admin-list-panel event-list-first" aria-labelledby="tracked-events-title">
+        <div className="panel-header-tight">
+          <strong id="tracked-events-title">Tracked events</strong>
+          <span className="panel-chip">{visibleEvents.length} visible</span>
+        </div>
+
+        <div className="event-list-stack">
+          {isLoadingEvents && events.length === 0 && <div className="admin-empty-state">Loading events…</div>}
+          {!isLoadingEvents && events.length === 0 && (
+            <div className="admin-empty-state">
+              <CalendarDays size={20} />
+              <strong>No events yet</strong>
+              <span>Use “Add new event” to create your first monitoring scope.</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <textarea
-                className="feed-input"
-                placeholder="Hashtags, comma or newline separated"
-                rows={3}
-                value={draft.hashtags}
-                onChange={(e) => setDraft((prev) => ({ ...prev, hashtags: e.target.value }))}
-                style={{ resize: 'vertical', minHeight: 92 }}
-                disabled={isSaving}
-              />
-              <textarea
-                className="feed-input"
-                placeholder="Keywords, comma or newline separated"
-                rows={3}
-                value={draft.keywords}
-                onChange={(e) => setDraft((prev) => ({ ...prev, keywords: e.target.value }))}
-                style={{ resize: 'vertical', minHeight: 92 }}
-                disabled={isSaving}
-              />
-            </div>
-            <select
-              className="filter-select"
-              value={draft.status}
-              onChange={(e) => setDraft((prev) => ({ ...prev, status: e.target.value }))}
-              disabled={isSaving}
-            >
-              {STATUS_OPTIONS.map((status) => (
-                <option key={status} value={status}>
-                  {status[0].toUpperCase() + status.slice(1)}
-                </option>
-              ))}
-            </select>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <input
-                type="date"
-                className="feed-input"
-                value={draft.start_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, start_date: e.target.value }))}
-                disabled={isSaving}
-              />
-              <input
-                type="date"
-                className="feed-input"
-                value={draft.end_date}
-                onChange={(e) => setDraft((prev) => ({ ...prev, end_date: e.target.value }))}
-                disabled={isSaving}
-              />
-            </div>
-
-            <div className="assign-feeds-panel">
-              <div className="assign-feeds-header">
-                <div>
-                  <div className="assign-feeds-kicker">Assign feeds</div>
-                  <strong className="assign-feeds-title">Choose the sources that should power this event</strong>
-                </div>
-                <div className="assign-feeds-summary">
-                  <span className="panel-chip">{selectedFeedCount} selected</span>
-                  <span className="panel-chip muted">{visibleAssignableFeeds.length} shown</span>
-                </div>
-              </div>
-
-              <div className="assign-feeds-toolbar">
-                <label className="assign-feeds-search">
-                  <Search size={14} />
-                  <input
-                    type="text"
-                    value={feedAssignQuery}
-                    onChange={(e) => setFeedAssignQuery(e.target.value)}
-                    placeholder="Filter feeds by name, URL, or category"
-                    disabled={isSaving}
-                  />
-                </label>
-
-                <div className="assign-feeds-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={selectAllVisibleFeeds}
-                    disabled={isSaving || visibleAssignableFeeds.length === 0 || allVisibleSelected}
-                    style={{ padding: '8px 10px', fontSize: '0.78rem' }}
-                  >
-                    Select visible
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={clearVisibleFeeds}
-                    disabled={isSaving || visibleSelectedCount === 0}
-                    style={{ padding: '8px 10px', fontSize: '0.78rem' }}
-                  >
-                    Clear visible
-                  </button>
-                </div>
-              </div>
-
-              <div className="assign-feeds-list">
-                {feeds.length === 0 ? (
-                  <div style={{ color: 'var(--text-light)', fontSize: '0.85rem' }}>
-                    No feeds yet. Add feeds first, then attach them to events.
-                  </div>
-                ) : visibleAssignableFeeds.length === 0 ? (
-                  <div className="admin-empty-state" style={{ padding: '16px 10px' }}>
-                    <div className="admin-empty-state-icon" style={{ width: 36, height: 36 }}>
-                      <Search size={16} />
+          )}
+          {pagedEvents.map((event) => {
+            const assigned = (event.feed_ids || []).map((id) => feedById.get(Number(id))).filter(Boolean);
+            return (
+              <div className="admin-item-card" key={event.id}>
+                <div className="admin-item-top">
+                  <div className="event-list-copy">
+                    <div className="event-list-title-row">
+                      <strong className="admin-item-title">{event.name}</strong>
+                      <span className={`panel-chip ${(event.status || '') === 'active' ? 'success' : (event.status || '') === 'archived' ? 'muted' : 'warning'}`}>
+                        {event.status || 'draft'}
+                      </span>
                     </div>
-                    <strong>No matching feeds</strong>
-                    <span>Try a different search term in this assignment box.</span>
+                    <div className="admin-item-meta">
+                      <span>{event.start_date || 'No date'}</span>
+                      {event.location && <span>{event.location}</span>}
+                      <span>{assigned.length} feed{assigned.length === 1 ? '' : 's'}</span>
+                    </div>
+                    {event.description && <p className="event-list-description">{event.description}</p>}
+                    <div className="admin-item-chips">
+                      {(event.hashtags || []).slice(0, 4).map((tag) => <span className="admin-tag" key={tag}>#{tag}</span>)}
+                      {(event.keywords || []).slice(0, 4).map((term) => <span className="admin-tag muted" key={term}>{term}</span>)}
+                      {assigned.slice(0, 3).map((feed) => <span className="admin-tag" key={feed.id}>{feed.name || feed.url}</span>)}
+                    </div>
                   </div>
-                ) : (
-                  visibleAssignableFeeds.map((feed) => {
-                    const feedId = Number(feed.id);
-                    const isSelected = draft.feed_ids.includes(feedId);
-                    const eventCount = (feedEventsById.get(feedId) || []).length;
-                    return (
-                      <label
-                        key={feed.id}
-                        className={`assign-feed-item ${isSelected ? 'selected' : ''}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleFeed(feed.id)}
-                          disabled={isSaving}
-                        />
-                        <div className="assign-feed-copy">
-                          <div className="assign-feed-topline">
-                            <strong className="assign-feed-name">{feed.name || feed.url}</strong>
-                            <span className={`panel-chip ${feed.enabled ? 'success' : 'muted'}`}>
-                              {feed.enabled ? 'Enabled' : 'Disabled'}
-                            </span>
-                          </div>
-                          <div className="assign-feed-url">{feed.url}</div>
-                          <div className="assign-feed-meta">
-                            <span>{feed.source_type || 'rss'}</span>
-                            {feed.category ? <span>{feed.category}</span> : null}
-                            <span>{eventCount} event{eventCount === 1 ? '' : 's'}</span>
-                          </div>
-                        </div>
-                      </label>
-                    );
-                  })
-                )}
+                  <div className="admin-item-actions">
+                    <button className="btn-primary event-workflow-button" type="button" onClick={() => onOpenWorkflow?.(event.id)}>
+                      <GitMerge size={14} /> Open workflow
+                    </button>
+                    <button className="btn-secondary" type="button" onClick={() => startEdit(event)}><Pencil size={14} /> Edit</button>
+                    <button className="btn-secondary event-delete-button" type="button" onClick={() => remove(event)}><Trash2 size={14} /> Delete</button>
+                  </div>
+                </div>
               </div>
+            );
+          })}
+          {!isLoadingEvents && events.length > 0 && visibleEvents.length === 0 && (
+            <div className="admin-empty-state"><Search size={18} /><strong>No matching events</strong></div>
+          )}
+        </div>
+
+        {visibleEvents.length > 0 && (
+          <div className="event-pagination">
+            <span>Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, visibleEvents.length)} of {visibleEvents.length}</span>
+            <div>
+              <button className="btn-secondary" disabled={safePage <= 1} onClick={() => setCurrentPage((page) => page - 1)}>Previous</button>
+              <span className="panel-chip">Page {safePage} of {totalPages}</span>
+              <button className="btn-secondary" disabled={safePage >= totalPages} onClick={() => setCurrentPage((page) => page + 1)}>Next</button>
+            </div>
+          </div>
+        )}
+          </section>
+
+          {discovery && (
+            <div className="event-discovery-note">
+              <Check size={16} />
+              Event saved with {(discovery.feed_ids || []).length} linked feed{(discovery.feed_ids || []).length === 1 ? '' : 's'}.
+            </div>
+          )}
+        </>
+      )}
+
+      <AnimatePresence>
+        {mode && (
+          <motion.section
+            id="event-flow"
+            className="event-flow-shell"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+          >
+            <button className="event-flow-back" type="button" onClick={closeFlow}>
+              <ArrowLeft size={16} /> Back to events
+            </button>
+            <div className="event-flow-progress">
+              <span className={step >= 1 ? 'active' : ''}>1 · Describe</span>
+              <i />
+              <span className={step >= 2 ? 'active' : ''}>2 · Review &amp; edit</span>
             </div>
 
-          <div className="admin-form-hint">
-            Selected feeds stay reusable across events. This page only controls the event envelope.
-            {isSaving && (draft.hashtags.trim() || draft.keywords.trim())
-              ? ' Finding feeds from your hashtags and keywords...'
-              : ''}
-          </div>
-
-          {lastDiscovery && (
-            <div
-              style={{
-                marginTop: 12,
-                padding: 14,
-                borderRadius: 16,
-                background: 'rgba(255,255,255,0.72)',
-                border: '1px solid rgba(15, 23, 42, 0.08)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: '0.92rem', color: 'var(--text-dark)' }}>Discovery results</strong>
-                <span className="panel-chip">
-                  {(lastDiscovery.resolved_urls || []).length} source{(lastDiscovery.resolved_urls || []).length === 1 ? '' : 's'}
-                </span>
+            {step === 1 ? (
+              <div className="glass-card event-flow-card">
+                <div className="event-flow-kicker"><Sparkles size={14} /> New event</div>
+                <h2>Describe your event</h2>
+                <p>Give the AI enough context to suggest the event details, hashtags, keywords, and sources. You will review everything before saving.</p>
+                <label className="event-flow-label">Event name <span>Optional — AI can suggest it</span></label>
+                <input className="event-flow-input" value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Geneva Motor Show 2026" />
+                <label className="event-flow-label">Description</label>
+                <textarea className="event-flow-input" rows={6} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} placeholder="What is the event, who is it for, and what topics, brands, or angles should be monitored?" />
+                {error && <div className="event-flow-error"><AlertTriangle size={15} /> {error}</div>}
+                <div className="event-flow-actions">
+                  <button className="btn-secondary" type="button" onClick={() => setStep(2)} disabled={aiLoading}>Fill manually</button>
+                  <button className="btn-primary" type="button" onClick={generate} disabled={!draft.description.trim() || aiLoading}>
+                    {aiLoading ? <><Loader className="spin" size={16} /> Generating…</> : <><Sparkles size={16} /> Generate with AI</>}
+                  </button>
+                </div>
               </div>
+            ) : (
+              <div className="glass-card event-flow-card">
+                <div className="event-flow-kicker"><Sparkles size={14} /> {editingId ? 'Edit event' : 'Review & edit'}</div>
+                <h2>Confirm the details</h2>
+                <p>{aiFilled ? 'AI prefilled the relevant fields. Edit or remove anything before saving.' : 'Review the event scope and linked sources before saving.'}</p>
 
-              {(lastDiscovery.resolved_urls || []).length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {(lastDiscovery.resolved_urls || []).map((url) => (
-                    <a
-                      key={url}
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        fontSize: '0.84rem',
-                        color: 'var(--text-dark)',
-                        textDecoration: 'none',
-                        padding: '10px 12px',
-                        borderRadius: 12,
-                        background: 'rgba(15, 23, 42, 0.04)',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {url}
-                    </a>
+                <div className="event-flow-grid">
+                  <div>
+                    <label className="event-flow-label"><Tag size={13} /> Name *</label>
+                    <input className="event-flow-input" value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="event-flow-label">Status</label>
+                    <select className="event-flow-input" value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}>
+                      {STATUS_OPTIONS.map((status) => <option key={status}>{status}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="event-flow-label"><CalendarDays size={13} /> Start date</label>
+                    <input className="event-flow-input" type="date" value={draft.eventDate} onChange={(event) => setDraft((current) => ({ ...current, eventDate: event.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="event-flow-label"><CalendarDays size={13} /> End date</label>
+                    <input className="event-flow-input" type="date" value={draft.endDate} onChange={(event) => setDraft((current) => ({ ...current, endDate: event.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="event-flow-label"><MapPin size={13} /> Location</label>
+                    <input className="event-flow-input" value={draft.location} onChange={(event) => setDraft((current) => ({ ...current, location: event.target.value }))} />
+                  </div>
+                </div>
+
+                <label className="event-flow-label">Description</label>
+                <textarea className="event-flow-input" rows={4} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} />
+
+                <label className="event-flow-label"><Users size={13} /> Target audience</label>
+                <PillEditor values={draft.targetAudience} setValues={(update) => setDraft((current) => ({ ...current, targetAudience: typeof update === 'function' ? update(current.targetAudience) : update }))} placeholder="Add audience + Enter" />
+
+                <label className="event-flow-label"><Tag size={13} /> Keywords</label>
+                <PillEditor values={draft.keywords} setValues={(update) => setDraft((current) => ({ ...current, keywords: typeof update === 'function' ? update(current.keywords) : update }))} placeholder="Add keyword + Enter" />
+
+                <label className="event-flow-label"><Hash size={13} /> Hashtags</label>
+                <PillEditor values={draft.hashtags} setValues={(update) => setDraft((current) => ({ ...current, hashtags: typeof update === 'function' ? update(current.hashtags) : update }))} placeholder="Add hashtag + Enter" prefix="#" />
+
+                <div className="event-flow-section-head">
+                  <label className="event-flow-label"><Link2 size={13} /> Sources linked to feeds</label>
+                  <button className="btn-secondary" type="button" onClick={() => setDraft((current) => ({ ...current, sources: [...current.sources, { platform: 'web', term_type: 'link', value: '' }] }))}>
+                    <Plus size={14} /> Source
+                  </button>
+                </div>
+                <div className="event-flow-sources">
+                  {draft.sources.length === 0 && <span className="event-flow-hint">No sources yet. Add one manually or go back and generate suggestions.</span>}
+                  {draft.sources.map((source, index) => (
+                    <div className="event-flow-source-row" key={`${index}-${source.value}`}>
+                      <select value={source.platform} onChange={(event) => updateSource(index, { platform: event.target.value })}>
+                        {PLATFORMS.map((platform) => <option key={platform}>{platform}</option>)}
+                      </select>
+                      <select value={source.term_type} onChange={(event) => updateSource(index, { term_type: event.target.value })}>
+                        {TERM_TYPES.map((type) => <option key={type}>{type}</option>)}
+                      </select>
+                      <input className="event-flow-input" value={source.value} onChange={(event) => updateSource(index, { value: event.target.value })} placeholder="URL, @account, or page" />
+                      <button type="button" aria-label="Remove source" onClick={() => setDraft((current) => ({ ...current, sources: current.sources.filter((_, i) => i !== index) }))}><X size={15} /></button>
+                    </div>
                   ))}
                 </div>
-              ) : (
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-light)' }}>
-                  No valid URLs were resolved from the hashtags and keywords for this save.
+
+                {error && <div className="event-flow-error"><AlertTriangle size={15} /> {error}</div>}
+                <div className="event-flow-actions">
+                  <button className="btn-secondary" type="button" onClick={() => setStep(1)} disabled={saving}><ArrowLeft size={16} /> Description</button>
+                  <button className="btn-primary" type="button" onClick={save} disabled={saving}>
+                    {saving ? <><Loader className="spin" size={16} /> Saving…</> : <>{editingId ? 'Save changes' : 'Create event'} <ArrowRight size={16} /></>}
+                  </button>
                 </div>
-              )}
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button className="btn-primary" onClick={submit} style={{ flex: 1 }} disabled={isSaving}>
-              {isSaving ? (
-                <>
-                  <RefreshCw size={18} className="spin" />
-                  {draft.hashtags.trim() || draft.keywords.trim() ? 'Finding feeds...' : 'Saving...'}
-                </>
-              ) : editingId ? (
-                <>
-                  <Check size={18} /> Save
-                </>
-              ) : (
-                <>
-                  <Plus size={18} /> Add
-                </>
-              )}
-            </button>
-            {editingId && !isSaving && (
-              <button className="btn-secondary" onClick={reset} style={{ flexShrink: 0 }}>
-                <X size={18} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="glass-card admin-list-panel">
-          <div className="panel-header-tight">
-            <strong style={{ fontSize: '1rem' }}>Tracked Events</strong>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {isLoadingEvents && <span style={{ fontSize: '0.72rem', color: 'var(--text-light)' }}>Loading...</span>}
-              <span className="panel-chip">{visibleEvents.length} visible</span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {events.length === 0 && !isLoadingEvents && (
-              <div className="admin-empty-state">
-                <div className="admin-empty-state-icon"><CalendarDays size={18} /></div>
-                <strong>No events yet</strong>
-                <span>Create your first event on the left to start scoping feeds and results.</span>
               </div>
             )}
-
-            {pagedEvents.map((event, index) => {
-              const assignedFeeds = (event.feed_ids || []).map((feedId) => feedNameById.get(Number(feedId))).filter(Boolean);
-              const isActive = (event.status || '').toLowerCase() === 'active';
-              return (
-                <motion.div
-                  key={event.id}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.03 }}
-                  className="admin-item-card"
-                >
-                  <div className="admin-item-top">
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-                        <strong className="admin-item-title">{event.name}</strong>
-                        <span className={`panel-chip ${isActive ? 'success' : event.status === 'archived' ? 'muted' : 'warning'}`}>
-                          {(event.status || 'draft').toUpperCase()}
-                        </span>
-                      </div>
-                      <div className="admin-item-meta">
-                        <span>{event.start_date || 'No start date'}</span>
-                        <span>{event.end_date || 'No end date'}</span>
-                        {event.location && <span>{event.location}</span>}
-                        {event.target_audience && <span>{event.target_audience}</span>}
-                        <span>{assignedFeeds.length} feed{assignedFeeds.length === 1 ? '' : 's'}</span>
-                      </div>
-                      <div className="admin-item-chips">
-                        {(event.hashtags || []).slice(0, 4).map((tag) => (
-                          <span key={`hash-${tag}`} className="admin-tag">
-                            {tag}
-                          </span>
-                        ))}
-                        {(event.keywords || []).slice(0, 4).map((tag) => (
-                          <span key={`kw-${tag}`} className="admin-tag muted">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                      {event.description && (
-                        <div style={{ marginTop: 10, color: 'var(--text-light)', fontSize: '0.88rem', lineHeight: 1.5 }}>
-                          {event.description}
-                        </div>
-                      )}
-                      <div className="admin-item-chips">
-                        {assignedFeeds.length ? (
-                          assignedFeeds.slice(0, 4).map((name) => (
-                            <span key={name} className="admin-tag">
-                              {name}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="admin-tag muted">No feeds assigned</span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="admin-item-actions">
-                      <button className="btn-secondary" onClick={() => beginEdit(event)} style={{ padding: '8px 10px', fontSize: '0.8rem' }}>
-                        <Pencil size={14} /> Edit
-                      </button>
-                      <button className="btn-secondary" onClick={() => remove(event)} style={{ padding: '8px 10px', fontSize: '0.8rem', color: '#ff4757' }}>
-                        <Trash2 size={14} /> Delete
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              );
-            })}
-
-            {!isLoadingEvents && visibleEvents.length === 0 && events.length > 0 && (
-              <div className="admin-empty-state">
-                <div className="admin-empty-state-icon"><Search size={18} /></div>
-                <strong>No matching events</strong>
-                <span>Try another search term or switch the status filter.</span>
-              </div>
-            )}
-          </div>
-
-          {visibleEvents.length > 0 && (
-            <div
-              style={{
-                marginTop: 14,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 12,
-                flexWrap: 'wrap',
-                paddingTop: 12,
-                borderTop: '1px solid rgba(15, 23, 42, 0.08)',
-              }}
-            >
-              <div style={{ fontSize: '0.84rem', color: 'var(--text-light)' }}>
-                Showing {(safePage - 1) * PAGE_SIZE + 1}-{Math.min(safePage * PAGE_SIZE, visibleEvents.length)} of {visibleEvents.length}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  className="btn-secondary"
-                  onClick={() => setCurrentPage((value) => Math.max(1, value - 1))}
-                  disabled={safePage <= 1}
-                  style={{ padding: '8px 10px', fontSize: '0.8rem' }}
-                >
-                  Previous
-                </button>
-                <span className="panel-chip">
-                  Page {safePage} of {totalPages}
-                </span>
-                <button
-                  className="btn-secondary"
-                  onClick={() => setCurrentPage((value) => Math.min(totalPages, value + 1))}
-                  disabled={safePage >= totalPages}
-                  style={{ padding: '8px 10px', fontSize: '0.8rem' }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
