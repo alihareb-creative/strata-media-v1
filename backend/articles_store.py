@@ -182,6 +182,15 @@ def list_articles(search=None, sentiment=None, category=None, event_id=None, lim
         "offset": str(offset),
         "order": f"{field}.{direction}",
     }
+    _apply_filters(params, search=search, sentiment=sentiment, category=category, event_id=event_id)
+    rows, total = _fetch_articles(params)
+    return {
+        "articles": rows,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "sort": f"{field}.{direction}",
+    }
 
 
 def list_articles_for_analysis(event_id=None, limit=500):
@@ -199,15 +208,6 @@ def list_articles_for_analysis(event_id=None, limit=500):
     _apply_filters(params, event_id=event_id)
     rows, _ = _fetch_articles(params)
     return rows
-    _apply_filters(params, search=search, sentiment=sentiment, category=category, event_id=event_id)
-    rows, total = _fetch_articles(params)
-    return {
-        "articles": rows,
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-        "sort": f"{field}.{direction}",
-    }
 
 
 def _count_articles(search=None, sentiment=None, category=None, event_id=None):
